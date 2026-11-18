@@ -17,6 +17,7 @@ import { OverviewPage } from "./components/Overview.tsx";
 import { CcSwitchPage } from "./components/CcSwitchPage.tsx";
 import { DevicesPage } from "./components/DevicesPage.tsx";
 import { DeepSeekPage } from "./components/DeepSeekPage.tsx";
+import { ChatRoomPage } from "./components/ChatRoomPage.tsx";
 import { TerminalOnlyPage } from "./components/TerminalOnlyPage.tsx";
 import { HarnessPage } from "./components/HarnessPage.tsx";
 import { FilesPage } from "./components/FilesPage.tsx";
@@ -214,6 +215,8 @@ function Shell() {
       <DevicesPage />
     ) : route.kind === "deepseek" ? (
       <DeepSeekPage />
+    ) : route.kind === "chat" ? (
+      <ChatRoomPage />
     ) : route.kind === "terminal" ? (
       <TerminalOnlyPage paneId={route.paneId} />
     ) : null;

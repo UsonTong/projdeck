@@ -17,6 +17,10 @@ export interface PushPayload {
   tag?: string;
   /** 点通知后打开的地址。 */
   url?: string;
+  /** 通知对应的会话：手机 App 正在前台看着这个会话时不弹。 */
+  paneId?: string;
+  /** done：完成了；blocked：需要处理；test：测试通知。 */
+  event?: "done" | "blocked" | "test";
 }
 
 /**

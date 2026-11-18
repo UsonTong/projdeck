@@ -64,6 +64,12 @@ class DeepSeekPage extends StatelessWidget {
                     style: TextStyle(fontSize: 12, color: p.mutedFg),
                   ),
                   onTap: () => openSession(context, s.paneId),
+                  onLongPress: () => sessionMenu(context, s, o?.find(s.paneId)?.$2),
+                  trailing: IconButton(
+                    tooltip: '改名',
+                    icon: Icon(Icons.edit_outlined, size: 20, color: p.mutedFg),
+                    onPressed: () => renameSession(context, s),
+                  ),
                 );
               },
             ),

@@ -199,14 +199,16 @@ class HarnessWebActivity : Activity() {
                     val types = params.acceptTypes.flatMap { it.split(',') }.map { it.trim() }
                         .filter { it.matches(Regex("[\\w.+-]+/(?:[\\w.+-]+|\\*)")) }
                         .ifEmpty { listOf("*/*") }
-                    val picker = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+                    // 和 Chrome 一样用 GET_CONTENT：国产系统上会列出「相册」「文件管理」等，选照片 / 视频更顺手
+                    //（OPEN_DOCUMENT 只能进系统的「文件」界面，很多人在里面找不到相册）
+                    val content = Intent(Intent.ACTION_GET_CONTENT).apply {
                         addCategory(Intent.CATEGORY_OPENABLE)
                         type = if (types.size == 1) types.first() else "*/*"
                         if (types.size > 1) putExtra(Intent.EXTRA_MIME_TYPES, types.toTypedArray())
                         putExtra(Intent.EXTRA_ALLOW_MULTIPLE, params.mode == FileChooserParams.MODE_OPEN_MULTIPLE)
                         addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                     }
-                    chooseFiles(callback, picker)
+                    chooseFiles(callback, Intent.createChooser(content, "选择图片、视频或文件"))
                     return true
                 }
             }

@@ -14,6 +14,18 @@ class Native {
       await _ch.invokeMethod<bool>('setNotifications', {'on': on, 'base': conn.base.toString().replaceAll(RegExp(r'/$'), ''), 'key': conn.key}) ??
       false;
 
+  /// 当前打开着的会话（离开时传 null）：App 在前台看着这个会话时，它的完成通知不弹。
+  static Future<void> setViewing(String? paneId) async {
+    try {
+      await _ch.invokeMethod<void>('setViewing', {'paneId': paneId});
+    } catch (_) {
+      // 旧版原生端没有这个方法：只是少了「正在看着就不弹」
+    }
+  }
+
+  /// 打开系统里这类通知的设置（横幅 / 悬浮通知、锁屏通知）。
+  static Future<bool> openNotificationSettings() async => await _ch.invokeMethod<bool>('openNotificationSettings') ?? false;
+
   /// 打开同源 /harness/ 原版网页；主密钥仅由原生层写入 Cookie。
   /// [full] 为 true 时打开完整原版（含侧栏），否则打开只含聊天的嵌入模式。
   static Future<void> openHarnessWeb(Connection conn, {bool full = false}) =>

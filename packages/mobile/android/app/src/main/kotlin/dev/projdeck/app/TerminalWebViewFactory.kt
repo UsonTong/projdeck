@@ -2,6 +2,7 @@ package dev.projdeck.app
 
 import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.graphics.Color
 import android.net.Uri
 import android.view.View
@@ -23,6 +24,11 @@ import org.json.JSONObject
  */
 class TerminalWebViewFactory(private val activity: Activity) : PlatformViewFactory(StandardMessageCodec.INSTANCE) {
     private data class Cached(val origin: String, val web: WebView, val loaded: Boolean)
+
+    /** 按键条上的「上传」：网页里的文件选择框弹出系统选择器（相册 / 文件管理），选好的文件由网页上传并把路径粘贴进终端。 */
+    private val files = WebFileChooser(activity, REQ_FILES)
+
+    fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean = files.onActivityResult(requestCode, resultCode, data)
 
     private var cached: Cached? = null
 
@@ -104,7 +110,9 @@ class TerminalWebViewFactory(private val activity: Activity) : PlatformViewFacto
             // 页面加载出来之前透出 Flutter 的背景，而不是一块白屏
             browser.setBackgroundColor(Color.TRANSPARENT)
             root.addView(browser, FrameLayout.LayoutParams(-1, -1))
-            HarnessWebActivity.configureWebView(browser, origin!!, chooseFiles = { _, _ -> }, onPageFinished = { _, _ ->
+            HarnessWebActivity.configureWebView(browser, origin!!, chooseFiles = { callback, picker ->
+                files.choose(this, callback, picker)
+            }, onPageFinished = { _, _ ->
                 pageLoaded = true
             })
         }
@@ -112,6 +120,7 @@ class TerminalWebViewFactory(private val activity: Activity) : PlatformViewFacto
         /** 交出 WebView 给新打开的会话页（本页面正在退场）。 */
         fun release(): Cached? {
             val browser = web ?: return null
+            files.cancel(this)
             if (current === this) current = null
             root.removeAllViews()
             web = null
@@ -130,6 +139,7 @@ class TerminalWebViewFactory(private val activity: Activity) : PlatformViewFacto
 
         override fun dispose() {
             disposed = true
+            files.cancel(this)
             if (current === this) current = null
             val browser = web ?: return
             web = null
@@ -140,5 +150,9 @@ class TerminalWebViewFactory(private val activity: Activity) : PlatformViewFacto
             cached?.web?.takeIf { it !== browser }?.destroyQuietly()
             cached = Cached(origin ?: "", browser, pageLoaded)
         }
+    }
+
+    companion object {
+        private const val REQ_FILES = 0x5045
     }
 }

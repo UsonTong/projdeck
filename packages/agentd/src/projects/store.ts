@@ -15,6 +15,9 @@ interface State {
   seenDone: string[];
   /** 从 projdeck 的归档记录删除的 Harness 会话，不删除 Harness 原始历史，也不重新导入。 */
   harnessDismissed: string[];
+  /** Antigravity 桌面版：从列表里去掉的会话（conversationId），以及用户改过的标题。 */
+  agyDesktopDismissed: string[];
+  agyDesktopTitles: Record<string, string>;
   /**
    * projdeck 刚新建、还没开始对话的 Harness 会话：项目 id（未归属为 ""）→ 会话 id。
    * 与原版侧栏一致，其余空会话不显示；再次新建时复用它。
@@ -30,6 +33,7 @@ export const defaultArgs: Record<AgentKind, string[]> = {
   // Antigravity CLI（agy）：与 Claude 相同的全自动确认开关
   agy: ["--dangerously-skip-permissions"],
   // 独立后端，不通过终端启动，不使用 CLI 参数。
+  agyDesktop: [],
   harness: [],
 };
 
@@ -57,6 +61,8 @@ export class ProjectStore {
       codexOverrides: {},
       seenDone: [],
       harnessDismissed: [],
+      agyDesktopDismissed: [],
+      agyDesktopTitles: {},
       harnessFresh: {},
       ...readJson<Partial<State>>(this.stateFile, {}),
     };

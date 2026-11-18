@@ -24,12 +24,14 @@ import { defaultArgs, type ProjectStore } from "./projects/store.ts";
 import { findClaudeTranscript, parseClaudeRecords } from "./transcript/claude.ts";
 import { listCodexRollouts, matchCodexRollouts, parseCodexRecords, type CodexRollout } from "./transcript/codex.ts";
 import { findPiSession, parsePiRecords, piSessionId } from "./transcript/pi.ts";
+import { findAgyTranscript, parseAgyRecords } from "./transcript/agy.ts";
 import { readJsonl } from "./transcript/jsonl.ts";
 import { acceptTrustPrompt } from "./trust.ts";
 import { tmpdir } from "node:os";
 import { SHARED_UPLOAD_ROOT } from "./uploads.ts";
 import { HarnessClient } from "./harness/client.ts";
 import { harnessKey, isHarnessKey, type HarnessBackend, type HarnessSession } from "./harness/backend.ts";
+import { AgyDesktopBackend, agyDesktopKey, isAgyDesktopKey } from "./agyDesktop/backend.ts";
 
 export function httpError(statusCode: number, message: string): Error {
   return Object.assign(new Error(message), { statusCode });
@@ -46,19 +48,14 @@ function cleanTitle(title: string | undefined): string {
   return (title ?? "").replace(/^[^\p{L}\p{N}~/.]+/u, "").trim();
 }
 
-/** 会话标题：agy 的命令行标题没有可读信息，退回目录名。 */
-function ayTitleFor(raw: string | undefined, kind: SessionKind, fallback: string): string {
-  const title = cleanTitle(raw);
-  if (kind === "agy" && /^agy\b/i.test(title)) return fallback;
-  return title || fallback;
-}
-
 function expandHome(p: string): string {
   return p === "~" ? homedir() : p.startsWith("~/") ? join(homedir(), p.slice(2)) : p;
 }
 
 interface Snapshot {
   at: number;
+  /** 开始计算的时间：并发的刷新可能晚到，用它分辨新旧。 */
+  startedAt: number;
   overview: Overview;
   sessions: Map<string, { session: Session; projectId: string | null; rollout?: CodexRollout }>;
 }
@@ -66,16 +63,15 @@ interface Snapshot {
 /** 会话最后活动的时间：对话记录文件最后修改的时间（每条新消息都会写入）。 */
 function lastActivity(kind: SessionKind, conversationId: string | null, cwd: string, rollout?: CodexRollout): number | null {
   if (kind === "codex") return rollout?.mtimeMs ?? null;
-  // Antigravity：会话库是 ~/.gemini/antigravity-cli/conversations/<id>.db，修改时间即最后活动
+  if (kind === "pi") return conversationId ? (findPiSession(cwd, conversationId)?.mtimeMs ?? null) : null;
   if (kind === "agy") {
-    if (!conversationId) return null;
+    const file = conversationId ? findAgyTranscript(conversationId, "antigravity-cli") : null;
     try {
-      return statSync(join(homedir(), ".gemini", "antigravity-cli", "conversations", `${conversationId}.db`)).mtimeMs;
+      return file ? statSync(file).mtimeMs : null;
     } catch {
       return null;
     }
   }
-  if (kind === "pi") return conversationId ? (findPiSession(cwd, conversationId)?.mtimeMs ?? null) : null;
   if (kind !== "claude" || !conversationId) return null;
   const file = findClaudeTranscript(cwd, conversationId);
   try {
@@ -92,6 +88,7 @@ export class ProjdeckService {
   private snapshot: Snapshot | undefined;
   private codexCache: { at: number; rollouts: CodexRollout[] } | undefined;
   readonly harness: HarnessBackend;
+  readonly agyDesktop: AgyDesktopBackend;
   /** 断线时保留最后的列表，避免临时网络故障让正在看的会话消失。 */
   private harnessSessions: HarnessSession[] = [];
   /** 刚发过提问的 Harness 会话：dsh 的 running 字段要几秒才更新，先乐观显示为「工作中」。 */
@@ -102,12 +99,20 @@ export class ProjdeckService {
   private readonly doneTerminals = new Set<string>();
   /** 看过一个「已完成」的会话后调用，用于推送新的总览。 */
   onSeen?: () => void;
+  private readonly refreshListeners = new Set<(snapshot: Snapshot) => void>();
 
-  constructor(config: Config, herdr: HerdrClient, store: ProjectStore, harness: HarnessBackend = new HarnessClient()) {
+  constructor(
+    config: Config,
+    herdr: HerdrClient,
+    store: ProjectStore,
+    harness: HarnessBackend = new HarnessClient(),
+    agyDesktop: AgyDesktopBackend = new AgyDesktopBackend(),
+  ) {
     this.config = config;
     this.herdr = herdr;
     this.store = store;
     this.harness = harness;
+    this.agyDesktop = agyDesktop;
   }
 
   async configureHarness(connectionUrl: string): Promise<void> {
@@ -169,6 +174,45 @@ export class ProjdeckService {
     }
   }
 
+  /** 读取本机 Antigravity 桌面版会话，不经过 herdr。 */
+  private addAgyDesktop(overview: Overview, sessions: Snapshot["sessions"]): void {
+    overview.agyDesktop = this.agyDesktop.status();
+    if (!overview.agyDesktop.installed) return;
+    const list = this.agyDesktop.list().sort((a, b) => (b.activeAt ?? 0) - (a.activeAt ?? 0));
+    const archived = new Set(this.store.archive.filter((a) => a.kind === "agyDesktop").map((a) => a.conversationId));
+    for (const [index, a] of list.entries()) {
+      if (archived.has(a.id) || this.store.state.agyDesktopDismissed?.includes(a.id)) continue;
+      const id = agyDesktopKey(a.id);
+      const sticky = overview.projects.find((p) => p.id === this.store.state.sticky[id]);
+      const project = sticky ?? (a.cwd ? overview.projects.filter((p) => isWithin(a.cwd, p.path)).sort((x, y) => y.path.length - x.path.length)[0] : undefined);
+      const customTitle = this.store.state.agyDesktopTitles?.[a.id];
+      const session: Session = {
+        paneId: id,
+        terminalId: id,
+        workspaceId: "",
+        backend: "agy-desktop",
+        capabilities: {
+          terminal: false,
+          chat: true,
+          keys: false,
+          ...(!overview.agyDesktop.acpReady ? { readOnly: true } : {}),
+        },
+        kind: "agyDesktop",
+        status: this.seenStatus(id, a.status),
+        title: customTitle || a.title || (a.blank ? "新对话" : "Agy 桌面"),
+        cwd: a.cwd,
+        conversationId: a.id,
+        hidden: this.store.isHidden(id, id),
+        order: 2_000_000 + index,
+        activeAt: a.activeAt,
+        ...(customTitle ? { renamed: true } : {}),
+      };
+      sessions.set(id, { session, projectId: project?.id ?? null });
+      if (project) project.sessions.push(session);
+      else overview.unassigned.push(session);
+    }
+  }
+
   // ---- 总览 ----
 
   private async codexRollouts(): Promise<CodexRollout[]> {
@@ -182,8 +226,26 @@ export class ProjdeckService {
     return (await this.refresh()).overview;
   }
 
+  /** 每算出一份新的总览都通知（通知模块据此发现「完成了」，不用自己再频繁刷新）。返回取消订阅的函数。 */
+  onRefresh(listener: (snapshot: Snapshot) => void): () => void {
+    this.refreshListeners.add(listener);
+    return () => this.refreshListeners.delete(listener);
+  }
+
   /** 从 herdr 现场推导总览。projdeck 不缓存任何运行时状态，每次都重新计算。 */
   async refresh(): Promise<Snapshot> {
+    const snapshot = await this.compute(Date.now());
+    for (const listener of this.refreshListeners) {
+      try {
+        listener(snapshot);
+      } catch {
+        // 监听者自己的错误不影响总览
+      }
+    }
+    return snapshot;
+  }
+
+  private async compute(startedAt: number): Promise<Snapshot> {
     const projects = this.store.projects;
     const views: ProjectView[] = projects.map((p) => ({ ...p, sessions: [] }));
     const viewById = new Map(views.map((v) => [v.id, v]));
@@ -204,7 +266,8 @@ export class ProjdeckService {
     } catch (err) {
       overview.herdr = { online: false, error: (err as Error).message };
       await this.addHarness(overview, sessions);
-      this.snapshot = { at: Date.now(), overview, sessions };
+      this.addAgyDesktop(overview, sessions);
+      this.snapshot = { at: Date.now(), startedAt, overview, sessions };
       return this.snapshot;
     }
 
@@ -228,19 +291,13 @@ export class ProjdeckService {
     const workspaceNumber = new Map(workspaces.map((w) => [w.workspace_id, w.number]));
     for (const pane of panes) {
       const agent = agentByPane.get(pane.pane_id);
-      const agentKind = agent?.agent;
       const kind: SessionKind =
-        agentKind === "claude" || agentKind === "codex" || agentKind === "pi" || agentKind === "agy" ? agentKind : "shell";
+        agent?.agent === "claude" || agent?.agent === "codex" || agent?.agent === "pi" || agent?.agent === "agy" ? agent.agent : "shell";
       let conversationId: string | null = null;
       let rollout: CodexRollout | undefined;
-      if (kind === "claude") conversationId = agent?.agent_session?.value ?? null;
+      if (kind === "claude" || kind === "agy") conversationId = agent?.agent_session?.value ?? null;
       // pi：herdr 报的是会话文件的路径（文件在第一条消息之后才出现），取出其中的会话 id
       if (kind === "pi") conversationId = piSessionId(agent?.agent_session?.value);
-      // Antigravity：herdr 暂不提供 agent_session，会话 id 出现在终端标题里（agy --conversation=<uuid>）
-      if (kind === "agy") {
-        const text = `${agent?.terminal_title_stripped ?? ""} ${pane.terminal_title ?? ""}`;
-        conversationId = /--conversation[= ]([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})/i.exec(text)?.[1] ?? null;
-      }
       if (kind === "codex") {
         const override = this.store.state.codexOverrides[pane.terminal_id];
         rollout = override ? (await this.codexRollouts()).find((r) => r.threadId === override) : codexMatches.get(pane.terminal_id);
@@ -251,11 +308,8 @@ export class ProjdeckService {
         terminalId: pane.terminal_id,
         workspaceId: pane.workspace_id,
         kind,
-        // Antigravity 暂时没有可解析的对话记录：只提供终端，不显示「对话」视图
-        ...(kind === "agy" ? { capabilities: { terminal: true, chat: false, keys: true } } : {}),
         status: kind === "shell" ? "unknown" : this.seenStatus(pane.terminal_id, agent?.agent_status ?? pane.agent_status),
-        // agy 的终端标题就是启动命令行（agy --conversation=…），不适合当会话名
-        title: pane.label || ayTitleFor(agent?.terminal_title_stripped ?? pane.terminal_title_stripped, kind, basename(pane.cwd)),
+        title: pane.label || cleanTitle(agent?.terminal_title_stripped ?? pane.terminal_title_stripped) || basename(pane.cwd),
         cwd: pane.cwd,
         conversationId,
         hidden: this.store.isHidden(pane.terminal_id, conversationId),
@@ -272,7 +326,8 @@ export class ProjdeckService {
     }
 
     await this.addHarness(overview, sessions);
-    this.snapshot = { at: Date.now(), overview, sessions };
+    this.addAgyDesktop(overview, sessions);
+    this.snapshot = { at: Date.now(), startedAt, overview, sessions };
     return this.snapshot;
   }
 
@@ -466,7 +521,9 @@ export class ProjdeckService {
   private async openPane(project: Project | null, cwd = project?.path ?? homedir()): Promise<string> {
     if (project) {
       const snap = await this.refresh();
-      const workspaceId = snap.overview.projects.find((p) => p.id === project.id)?.sessions.find((s) => s.backend !== "harness")?.workspaceId;
+      const workspaceId = snap.overview.projects
+        .find((p) => p.id === project.id)
+        ?.sessions.find((s) => s.backend !== "harness" && s.backend !== "agy-desktop")?.workspaceId;
       if (workspaceId) return (await this.herdr.createTab(workspaceId, cwd)).paneId;
     }
     return (await this.herdr.createWorkspace(cwd, project?.name ?? basename(cwd))).paneId;
@@ -477,7 +534,7 @@ export class ProjdeckService {
     await this.herdr.startAgent(paneId, kind, name, [...extraArgs, ...(project?.agentArgs[kind] ?? defaultArgs[kind])]);
     // 项目目录是用户主动新建或导入的，自动通过「信任此文件夹」确认；后台进行，不阻塞请求
     // （其他目录由设置里的「自动信任文件夹」处理）
-    if (project && kind !== "pi" && kind !== "agy") void acceptTrustPrompt(this.herdr, paneId).catch(() => {});
+    if (project && kind !== "pi") void acceptTrustPrompt(this.herdr, paneId).catch(() => {});
   }
 
   /**
@@ -485,7 +542,7 @@ export class ProjdeckService {
    * 网页 attach 时用这个尺寸，pane 就不会被改成网页的尺寸，电脑上的显示不受影响。
    */
   async desktopSize(paneId: string): Promise<{ cols: number; rows: number } | null> {
-    if (isHarnessKey(paneId)) return null;
+    if (isHarnessKey(paneId) || isAgyDesktopKey(paneId)) return null;
     const rect = await this.herdr.paneRect(paneId);
     return rect && rect.width > 20 && rect.height > 5 ? { cols: rect.width - 1, rows: rect.height } : null;
   }
@@ -500,7 +557,16 @@ export class ProjdeckService {
   async terminalIdOf(paneId: string): Promise<string> {
     const { session } = await this.lookup(paneId);
     if (session.backend === "harness") throw httpError(400, "DeepSeek Harness 会话没有 herdr 终端，请使用对话视图");
+    if (session.backend === "agy-desktop") throw httpError(400, "Antigravity 桌面版会话没有 herdr 终端，请使用对话视图");
     return session.terminalId;
+  }
+
+  private async startAgyDesktop(project: Project | null): Promise<{ paneId: string }> {
+    const id = await this.agyDesktop.create(project?.path ?? null);
+    const paneId = agyDesktopKey(id);
+    if (project) this.store.setSticky(paneId, project.id);
+    this.snapshot = undefined;
+    return { paneId };
   }
 
   private async startHarness(project: Project | null): Promise<{ paneId: string }> {
@@ -525,6 +591,7 @@ export class ProjdeckService {
   async startSession(projectId: string, kind: SessionKind): Promise<{ paneId: string }> {
     const project = this.store.getProject(projectId);
     if (kind === "harness") return this.startHarness(project);
+    if (kind === "agyDesktop") return this.startAgyDesktop(project);
     const paneId = await this.openPane(project);
     if (kind !== "shell") await this.launchAgent(paneId, project, kind, []);
     this.snapshot = undefined;
@@ -534,6 +601,7 @@ export class ProjdeckService {
   /** 不属于任何项目的会话：在用户主目录里新开（未归属页的按钮）。 */
   async startUnassignedSession(kind: SessionKind): Promise<{ paneId: string }> {
     if (kind === "harness") return this.startHarness(null);
+    if (kind === "agyDesktop") return this.startAgyDesktop(null);
     const paneId = await this.openPane(null, homedir());
     if (kind !== "shell") await this.launchAgent(paneId, null, kind, []);
     this.snapshot = undefined;
@@ -562,6 +630,11 @@ export class ProjdeckService {
       this.snapshot = undefined;
       return;
     }
+    if (session.kind === "agyDesktop") {
+      await this.agyDesktop.prompt(session.conversationId!, text, files);
+      this.snapshot = undefined;
+      return;
+    }
     if (session.kind === "shell") await this.herdr.sendInput(paneId, full, ["enter"]);
     else {
       try {
@@ -578,6 +651,7 @@ export class ProjdeckService {
   async cancel(paneId: string): Promise<void> {
     const { session } = await this.lookup(paneId);
     if (session.kind === "harness") return this.harness.cancel(session.conversationId!);
+    if (session.kind === "agyDesktop") return this.agyDesktop.cancel(session.conversationId!);
     await this.keys(paneId, ["ctrl+c"]);
   }
 
@@ -590,7 +664,8 @@ export class ProjdeckService {
 
   async setHidden(paneId: string, hidden: boolean): Promise<void> {
     const { session } = await this.lookup(paneId);
-    this.store.setHidden(session.terminalId, session.kind === "harness" ? session.paneId : session.conversationId, hidden);
+    const convId = session.kind === "harness" || session.kind === "agyDesktop" ? session.paneId : session.conversationId;
+    this.store.setHidden(session.terminalId, convId, hidden);
     this.snapshot = undefined;
   }
 
@@ -599,14 +674,25 @@ export class ProjdeckService {
     const { session } = await this.lookup(paneId);
     const name = label?.trim().slice(0, 200) || null;
     if (session.kind === "harness") await this.harness.rename(session.conversationId!, name ?? "DeepSeek 对话");
-    else await this.herdr.renamePane(paneId, name);
+    else if (session.kind === "agyDesktop") {
+      const titles = (this.store.state.agyDesktopTitles ??= {});
+      if (name) titles[session.conversationId!] = name;
+      else delete titles[session.conversationId!];
+      this.store.saveState();
+    } else await this.herdr.renamePane(paneId, name);
     this.snapshot = undefined;
   }
 
   /** 把会话所在的 herdr 工作区移到另一个会话的工作区之前（null = 移到最后），用于拖动排序，herdr 侧栏同步变化。 */
   async moveBefore(paneId: string, beforePaneId: string | null): Promise<void> {
     const { session } = await this.lookup(paneId);
-    if (session.backend === "harness" || (beforePaneId && isHarnessKey(beforePaneId))) throw httpError(400, "Harness 会话不属于 herdr 工作区，不能拖动 herdr 排序");
+    if (
+      session.backend === "harness" ||
+      session.backend === "agy-desktop" ||
+      (beforePaneId && (isHarnessKey(beforePaneId) || isAgyDesktopKey(beforePaneId)))
+    ) {
+      throw httpError(400, "独立后端会话不属于 herdr 工作区，不能拖动 herdr 排序");
+    }
     const before = beforePaneId ? (await this.lookup(beforePaneId)).session.workspaceId : null;
     if (before === session.workspaceId) return;
     await this.herdr.moveWorkspaces([session.workspaceId], before);
@@ -648,20 +734,21 @@ export class ProjdeckService {
   async archive(paneId: string): Promise<ArchivedSession> {
     const { session, projectId } = await this.lookup(paneId);
     if (session.kind === "shell") throw httpError(400, "临时终端没有对话可归档，请直接关闭");
-    // Antigravity 的会话 id 可能拿不到：仍然允许归档，恢复时用 agy --continue
-    if (!session.conversationId && session.kind !== "agy") throw httpError(409, "找不到该会话的对话 ID，无法归档后恢复");
+    if (!session.conversationId) throw httpError(409, "找不到该会话的对话 ID，无法归档后恢复");
     const item: ArchivedSession = {
-      id: `${Date.now().toString(36)}-${session.conversationId?.slice(0, 8) || "agy"}`,
+      id: `${Date.now().toString(36)}-${session.conversationId.slice(0, 8)}`,
       projectId,
       kind: session.kind,
-      conversationId: session.conversationId ?? "",
+      conversationId: session.conversationId,
       title: session.title,
       cwd: session.cwd,
       archivedAt: new Date().toISOString(),
     };
-    // Harness 归档只影响 projdeck，不删除其持久历史；先停止本次任务，失败时不隐藏会话。
+    // 独立后端归档只影响 projdeck，不删除其持久历史；先停止本次任务，失败时不隐藏会话。
     if (session.kind === "harness") {
       if (session.status === "working") await this.harness.cancel(session.conversationId!);
+    } else if (session.kind === "agyDesktop") {
+      if (session.status === "working") await this.agyDesktop.cancel(session.conversationId!);
     } else await this.herdr.closePane(paneId);
     this.store.archive.unshift(item);
     this.store.saveArchive();
@@ -686,6 +773,13 @@ export class ProjdeckService {
       this.snapshot = undefined;
       return { paneId: harnessKey(item.conversationId) };
     }
+    if (item.kind === "agyDesktop") {
+      if (!this.agyDesktop.list().some((s) => s.id === item.conversationId)) throw httpError(404, "Antigravity 桌面版中的原会话已不存在，未创建替代对话");
+      this.store.archive = this.store.archive.filter((a) => a.id !== archiveId);
+      this.store.saveArchive();
+      this.snapshot = undefined;
+      return { paneId: agyDesktopKey(item.conversationId) };
+    }
     // 项目可能已取消登记，那就按未归属恢复
     const project = this.store.projects.find((p) => p.id === item.projectId) ?? null;
     // 在原来的目录里恢复：Claude 按启动目录保存对话，换了目录 --resume 找不到。
@@ -693,10 +787,13 @@ export class ProjdeckService {
     const paneId = await this.openPane(project, existsSync(item.cwd) ? item.cwd : (project?.path ?? homedir()));
     if (project) this.store.setSticky(await this.terminalIdOf(paneId), project.id);
     const resumeArgs =
-      item.kind === "claude" ? ["--resume", item.conversationId]
-      : item.kind === "pi" ? ["--session", item.conversationId]
-      : item.kind === "agy" ? (item.conversationId ? ["--conversation", item.conversationId] : ["--continue"])
-      : ["resume", item.conversationId];
+      item.kind === "claude"
+        ? ["--resume", item.conversationId]
+        : item.kind === "pi"
+          ? ["--session", item.conversationId]
+          : item.kind === "agy"
+            ? ["--conversation", item.conversationId]
+            : ["resume", item.conversationId];
     await this.launchAgent(paneId, project, item.kind, resumeArgs);
     this.store.archive = this.store.archive.filter((a) => a.id !== archiveId);
     this.store.saveArchive();
@@ -708,6 +805,9 @@ export class ProjdeckService {
     const item = this.store.archive.find((a) => a.id === archiveId);
     if (item?.kind === "harness") {
       this.store.state.harnessDismissed.push(item.conversationId);
+      this.store.saveState();
+    } else if (item?.kind === "agyDesktop") {
+      (this.store.state.agyDesktopDismissed ??= []).push(item.conversationId);
       this.store.saveState();
     }
     this.store.archive = this.store.archive.filter((a) => a.id !== archiveId);
@@ -721,11 +821,13 @@ export class ProjdeckService {
     const empty: TranscriptPage = { conversationId: null, entries: [], cursor: -1, reset: false };
     if (!session.conversationId) return empty;
     if (session.kind === "harness") return this.harness.transcript(session.conversationId, cursor);
+    if (session.kind === "agyDesktop") return this.agyDesktop.transcript(session.conversationId, cursor);
 
     let file: string | null = null;
     if (session.kind === "claude") file = findClaudeTranscript(session.cwd, session.conversationId);
     if (session.kind === "codex") file = rollout?.file ?? null;
     if (session.kind === "pi") file = findPiSession(session.cwd, session.conversationId)?.file ?? null;
+    if (session.kind === "agy") file = findAgyTranscript(session.conversationId, "antigravity-cli");
     if (!file) return { ...empty, conversationId: session.conversationId };
 
     const chunk = await readJsonl(file, cursor);
@@ -734,7 +836,9 @@ export class ProjdeckService {
         ? parseClaudeRecords(chunk.records)
         : session.kind === "pi"
           ? parsePiRecords(chunk.records)
-          : parseCodexRecords(chunk.records, chunk.cursor);
+          : session.kind === "agy"
+            ? parseAgyRecords(chunk.records)
+            : parseCodexRecords(chunk.records, chunk.cursor);
     return { conversationId: session.conversationId, entries, cursor: chunk.cursor, reset: chunk.reset };
   }
 

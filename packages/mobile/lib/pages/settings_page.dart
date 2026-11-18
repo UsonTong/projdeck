@@ -78,12 +78,40 @@ class _SettingsPageState extends State<SettingsPage> {
             value: _notify ?? false,
             onChanged: _notify == null || _busy ? null : _setNotify,
           ),
-          if (_notify == true)
+          if (_notify == true) ...[
             ListTile(
               leading: const Icon(Icons.notifications_active_outlined),
               title: const Text('发一条测试通知'),
+              subtitle: Text('先按一下，再立刻锁屏或回到桌面：几秒内应该在屏幕顶部弹出来', style: TextStyle(color: p.mutedFg, fontSize: 12)),
               onTap: () => run(context, app.api.notifyTest),
             ),
+            ListTile(
+              leading: const Icon(Icons.open_in_new_rounded),
+              title: const Text('打开弹窗提醒'),
+              subtitle: Text(
+                '小米、华为、OPPO、vivo 等默认只在通知栏里放一条，不会从顶部弹出。在这里打开「悬浮通知 / 横幅」「锁屏通知」和声音。',
+                style: TextStyle(color: p.mutedFg, fontSize: 12),
+              ),
+              onTap: () async {
+                if (!await Native.openNotificationSettings() && context.mounted) toast(context, '打不开系统通知设置，请在系统设置 → 应用 → projdeck 里打开', error: true);
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.battery_saver_outlined),
+              title: const Text('后台不被清理'),
+              subtitle: Text(
+                '息屏后连接被系统掐断就收不到通知。把省电策略设为「无限制」；断线期间的通知会在连回来后补上。',
+                style: TextStyle(color: p.mutedFg, fontSize: 12),
+              ),
+              onTap: Native.requestUnrestrictedBattery,
+            ),
+            ListTile(
+              leading: const Icon(Icons.restart_alt_rounded),
+              title: const Text('允许自启动'),
+              subtitle: Text('手机重启、App 更新后自动恢复通知连接', style: TextStyle(color: p.mutedFg, fontSize: 12)),
+              onTap: Native.openAutostartSettings,
+            ),
+          ],
           _Section('会话'),
           SwitchListTile(
             title: const Text('自动信任文件夹'),

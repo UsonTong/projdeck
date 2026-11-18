@@ -60,7 +60,14 @@ function toBlocks(entries: TranscriptEntry[]): Block[] {
 }
 
 
-const AGENT_NAME: Record<AgentKind, string> = { claude: "Claude", codex: "Codex", pi: "Pi", agy: "Antigravity", harness: "DeepSeek" };
+const AGENT_NAME: Record<AgentKind, string> = {
+  claude: "Claude",
+  codex: "Codex",
+  pi: "Pi",
+  agy: "Agy",
+  agyDesktop: "Agy 桌面",
+  harness: "DeepSeek",
+};
 
 export function Bubbles(props: {
   entries: TranscriptEntry[];

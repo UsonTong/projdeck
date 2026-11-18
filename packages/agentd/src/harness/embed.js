@@ -206,4 +206,41 @@
   Object.defineProperty(window, '__ModuleLoader__', { configurable: true,
     get: () => loader, set: value => { loader = intercept(value); },
   });
+
+  // 原版输入框的「＋」是命令菜单，选文件只能靠拖放，手机上根本没有入口。在「＋」旁边加一个回形针按钮：
+  // 点它等于点原版自己（隐藏）的文件选择框。必须是真实的点击才能弹出系统选择器；选好的图片 / 视频 / 文件仍由原版处理和上传。
+  if (typeof document.querySelectorAll !== 'function' || typeof MutationObserver !== 'function') return;
+  const ATTACH = 'data-projdeck-attach';
+  const CLIP = '<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m16 6-8.414 8.586a2 2 0 0 0 2.829 2.829l8.414-8.586a4 4 0 1 0-5.657-5.657l-8.379 8.551a6 6 0 1 0 8.485 8.485l8.379-8.551"/></svg>';
+  /** 原版输入框的文件选择框：多选、不限类型、不是选文件夹的那个（插件管理里的 .zip 选择框带 accept）。 */
+  const composerInput = () => [...document.querySelectorAll('input[type="file"][multiple]')]
+    .find((el) => !el.webkitdirectory && !el.getAttribute('accept'));
+  const ensureAttach = () => {
+    const input = composerInput();
+    const parent = input?.parentElement;
+    if (!parent || parent.querySelector(`[${ATTACH}]`)) return;
+    const plus = parent.querySelector('button[aria-haspopup="listbox"]');
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.setAttribute(ATTACH, '');
+    button.setAttribute('aria-label', '添加图片、视频或文件');
+    button.title = '添加图片、视频或文件';
+    if (plus) button.className = plus.className;
+    button.style.cssText = 'display:inline-flex;align-items:center;justify-content:center;flex:none';
+    button.innerHTML = CLIP;
+    // 不让输入框失去焦点（手机上软键盘不收起）
+    button.addEventListener('mousedown', (e) => e.preventDefault());
+    button.addEventListener('click', () => {
+      const target = composerInput();
+      if (!target || target.disabled) return;
+      target.click();
+    });
+    parent.insertBefore(button, input);
+  };
+  let pendingAttach = false;
+  new MutationObserver(() => {
+    if (pendingAttach) return;
+    pendingAttach = true;
+    requestAnimationFrame(() => { pendingAttach = false; ensureAttach(); });
+  }).observe(document.documentElement, { subtree: true, childList: true });
 })();

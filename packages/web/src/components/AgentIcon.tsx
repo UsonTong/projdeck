@@ -62,17 +62,6 @@ function CodexLogo({ className }: { className?: string }) {
   );
 }
 
-/** Antigravity（agy）的标志：深色底上一个简洁的 A，右侧带一点光点。 */
-function AntigravityLogo({ className }: { className?: string }) {
-  return (
-    <svg viewBox="0 0 24 24" className={className} role="img" aria-label="Antigravity" fill="none">
-      <path d="M5.2 19.2 12 4.8l6.8 14.4" stroke="currentColor" strokeWidth="2.3" strokeLinecap="round" strokeLinejoin="round" />
-      <path d="M8.6 14.2h6.8" stroke="currentColor" strokeWidth="2.1" strokeLinecap="round" />
-      <circle cx="19.3" cy="5.2" r="1.5" fill="#8b8cf0" />
-    </svg>
-  );
-}
-
 /**
  * Pi 启动时在终端里打印的标志：4×4 的三色方块，深色底。
  *   P P P .      P 粉 #f09082
@@ -89,6 +78,19 @@ function PiLogo({ className }: { className?: string }) {
       {PI.flatMap((row, y) =>
         [...row].map((c, x) => (PI_COLORS[c] ? <rect key={`${x}-${y}`} x={x} y={y} width={1.02} height={1.02} fill={PI_COLORS[c]} /> : null)),
       )}
+    </svg>
+  );
+}
+
+/** Antigravity 标志：简洁的三角轨道 / 棱镜 A 形轮廓；桌面版加角标圆点区分。 */
+function AgyLogo({ className, desktop = false }: { className?: string; desktop?: boolean }) {
+  return (
+    <svg viewBox="0 0 24 24" className={className} role="img" aria-label={desktop ? "Agy 桌面" : "Agy"}>
+      <path
+        d="M12 3.5 4.5 19.5h3.2l1.7-3.8h5.2l1.7 3.8h3.2L12 3.5Zm0 6 1.6 3.7h-3.2L12 9.5Z"
+        fill="currentColor"
+      />
+      {desktop && <rect x="16.5" y="3.5" width="4" height="4" rx="1.2" fill="#38bdf8" />}
     </svg>
   );
 }
@@ -124,7 +126,8 @@ export function AgentIcon({
         kind === "claude" && "bg-[#d97757]/12 text-[#d97757] ring-[#d97757]/25",
         kind === "codex" && "bg-[#0b0c10] ring-white/10",
         kind === "pi" && "bg-[#151c26] ring-white/10",
-        kind === "agy" && "bg-[#111318] text-[#e9e9f2] ring-white/10",
+        kind === "agy" && "bg-[#0e2228] text-[#2dd4bf] ring-[#2dd4bf]/25",
+        kind === "agyDesktop" && "bg-[#181936] text-[#818cf8] ring-[#818cf8]/30",
         kind === "harness" && "bg-[#4d6bfe]/12 ring-[#4d6bfe]/25",
         kind === "shell" && "bg-muted text-muted-foreground ring-border",
         className,
@@ -133,7 +136,8 @@ export function AgentIcon({
       {kind === "claude" && <PixelArt rows={CRAB} title="Claude" className="w-[78%]" />}
       {kind === "codex" && <CodexLogo className="w-[78%]" />}
       {kind === "pi" && <PiLogo className="w-[52%]" />}
-      {kind === "agy" && <AntigravityLogo className="w-[68%]" />}
+      {kind === "agy" && <AgyLogo className="w-[68%]" />}
+      {kind === "agyDesktop" && <AgyLogo desktop className="w-[68%]" />}
       {kind === "harness" && <img src="/deepseek.svg" alt="DeepSeek" draggable={false} className="w-[62%]" />}
       {kind === "shell" && <SquareTerminalIcon className="size-[55%]" />}
       {plus && (

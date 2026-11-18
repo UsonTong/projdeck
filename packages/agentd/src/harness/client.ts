@@ -344,16 +344,33 @@ export class HarnessClient implements HarnessBackend {
     return task;
   }
 
-  async #connect(config: Connection, signal: AbortSignal): Promise<void> {
-    const url = endpoint(config, "connect");
-    url.searchParams.set("token", config.token);
-    url.searchParams.set("interactions", "none");
-    const response = await this.#http(url, signal);
+  /**
+   * 用启动 token 换浏览器会话 Cookie。
+   * dsh 0.2 起：GET /?token= → 303 ./（签名 Cookie 对 /api 同样有效）；
+   * 更早版本：GET /connect?token=&interactions=none → 302 api/remote.mux。
+   */
+  async #handshake(config: Connection, signal: AbortSignal): Promise<{ status: number; headers: IncomingHttpHeaders; body: string }> {
+    const root = endpoint(config, "");
+    root.searchParams.set("token", config.token);
+    const response = await this.#http(root, signal);
     if (response.status === 401) throw fail("Harness 认证失败（HTTP 401），请重新配置启动链接");
+    let location: URL | undefined;
+    try { location = new URL(response.headers.location ?? "", root); } catch { /* 交给下面判定 */ }
+    if (response.status === 303 && location?.href === endpoint(config, "").href) return response;
+
+    const legacy = endpoint(config, "connect");
+    legacy.searchParams.set("token", config.token);
+    legacy.searchParams.set("interactions", "none");
+    const old = await this.#http(legacy, signal);
+    if (old.status === 401) throw fail("Harness 认证失败（HTTP 401），请重新配置启动链接");
+    try { location = new URL(old.headers.location ?? "", legacy); } catch { throw fail(); }
+    if (old.status !== 302 || location.href !== endpoint(config, "api/remote.mux").href) throw fail("Harness 握手被拒绝或返回了非预期重定向");
+    return old;
+  }
+
+  async #connect(config: Connection, signal: AbortSignal): Promise<void> {
+    const response = await this.#handshake(config, signal);
     const mux = endpoint(config, "api/remote.mux");
-    let location: URL;
-    try { location = new URL(response.headers.location ?? "", url); } catch { throw fail(); }
-    if (response.status !== 302 || location.href !== mux.href) throw fail("Harness 握手被拒绝或返回了非预期重定向");
     const cookies = response.headers["set-cookie"];
     if (!cookies?.length || cookies.length !== 1) throw fail("Harness 握手未返回 API peer Cookie");
     const cookie = cookies[0]!.split(";", 1)[0]!;

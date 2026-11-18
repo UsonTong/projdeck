@@ -1,6 +1,6 @@
 // projdeck 前后端共享的 API 契约。只放类型，运行时为空。
 
-export type AgentKind = "claude" | "codex" | "pi" | "agy" | "harness";
+export type AgentKind = "claude" | "codex" | "pi" | "agy" | "agyDesktop" | "harness";
 export type SessionKind = AgentKind | "shell";
 export type SessionStatus = "working" | "idle" | "blocked" | "done" | "unknown";
 
@@ -20,12 +20,12 @@ export interface Project {
   order?: number;
 }
 
-/** 统一会话：herdr pane 或独立服务的会话。paneId 保留兼容旧路由；Harness 为 harness:<sessionId>。 */
+/** 统一会话：herdr pane 或独立服务的会话。paneId 保留兼容旧路由；Harness 为 harness:<sessionId>；桌面版 Agy 为 agy-desktop:<sessionId>。 */
 export interface Session {
   /** 稳定路由标识；并非所有会话都对应 herdr pane。 */
   paneId: string;
-  backend?: "herdr" | "harness";
-  capabilities?: { terminal: boolean; chat: boolean; keys: boolean };
+  backend?: "herdr" | "harness" | "agy-desktop";
+  capabilities?: { terminal: boolean; chat: boolean; keys: boolean; readOnly?: boolean };
   terminalId: string;
   workspaceId: string;
   kind: SessionKind;
@@ -74,10 +74,18 @@ export interface HarnessStatus {
   error?: string;
 }
 
+export interface AgyDesktopStatus {
+  installed: boolean;
+  acpReady: boolean;
+  error?: string;
+}
+
 export interface Overview {
   herdr: { online: boolean; error?: string };
   /** Harness 是独立后端，herdr 离线不影响它。凭据不发到客户端。 */
   harness?: HarnessStatus;
+  /** 本机 Antigravity 桌面版（~/.gemini/antigravity）。herdr 离线不影响它。 */
+  agyDesktop?: AgyDesktopStatus;
   projects: ProjectView[];
   unassigned: Session[];
   archived: ArchivedSession[];

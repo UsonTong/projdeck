@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { createReadStream, createWriteStream } from "node:fs";
+import { createWriteStream } from "node:fs";
 import { randomBytes } from "node:crypto";
 import { lstat, mkdir, open, readdir, readFile, realpath, rename, rm, stat, unlink, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join, relative, resolve, sep } from "node:path";
@@ -145,30 +145,46 @@ export async function deleteEntry(root: string, rel: string): Promise<void> {
   await rm(target, { recursive: true, force: false });
 }
 
-export interface FileStream {
-  stream: Readable;
-  name: string;
-  size?: number;
-  contentType: string;
-}
-
 const MIME: Record<string, string> = {
   ".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp",
   ".svg": "image/svg+xml", ".pdf": "application/pdf", ".json": "application/json", ".txt": "text/plain",
+  // 视频 / 音频：配合 raw 端点的 Range 支持，网页里可以直接拖动进度播放
+  ".mp4": "video/mp4", ".m4v": "video/mp4", ".webm": "video/webm", ".ogv": "video/ogg", ".mov": "video/quicktime", ".mkv": "video/x-matroska",
+  ".mp3": "audio/mpeg", ".m4a": "audio/mp4", ".wav": "audio/wav", ".oga": "audio/ogg", ".opus": "audio/ogg", ".flac": "audio/flac", ".aac": "audio/aac",
 };
 
-/** 下载：文件直接读；文件夹用 tar 打包成 .tar.gz 流式输出。 */
-export async function openForDownload(root: string, rel: string): Promise<FileStream> {
+/** 文件夹下载：tar 打包成 .tar.gz 流式输出（无稳定大小，不支持 Range）。 */
+export interface DirDownload {
+  isDir: true;
+  stream: Readable;
+  name: string;
+  contentType: string;
+}
+/** 单个文件：返回真实路径与元信息，由调用方按需读取（支持 Range / 条件请求 / 缓存校验）。 */
+export interface FileDownload {
+  isDir: false;
+  path: string;
+  name: string;
+  size: number;
+  mtimeMs: number;
+  contentType: string;
+}
+export type Download = DirDownload | FileDownload;
+
+/** 下载 / 预览：文件夹用 tar 流；文件返回路径和元信息，不提前开流（避免未消费时的 fd 泄漏）。 */
+export async function openForDownload(root: string, rel: string): Promise<Download> {
   const path = await resolveInProject(root, rel);
   const s = await stat(path);
   if (s.isDirectory()) {
     const tar = spawn("tar", ["-czf", "-", "-C", dirname(path), basename(path)], { stdio: ["ignore", "pipe", "ignore"] });
-    return { stream: tar.stdout, name: `${basename(path)}.tar.gz`, contentType: "application/gzip" };
+    return { isDir: true, stream: tar.stdout, name: `${basename(path)}.tar.gz`, contentType: "application/gzip" };
   }
   return {
-    stream: createReadStream(path),
+    isDir: false,
+    path,
     name: basename(path),
     size: s.size,
+    mtimeMs: s.mtimeMs,
     contentType: MIME[extname(path).toLowerCase()] ?? "application/octet-stream",
   };
 }

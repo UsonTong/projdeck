@@ -1,10 +1,11 @@
-import { execFile, execFileSync } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, realpathSync } from "node:fs";
 import { unlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import compress from "@fastify/compress";
 import cookie from "@fastify/cookie";
 import multipart from "@fastify/multipart";
 import fastifyStatic from "@fastify/static";
@@ -24,6 +25,7 @@ import type { Config } from "./config.ts";
 import type { HerdrClient } from "./herdr/client.ts";
 import {
   deleteEntry,
+  type FileDownload,
   listDir,
   makeDir,
   MAX_FILE_BYTES,
@@ -44,6 +46,7 @@ import { MAX_UPLOAD_BYTES, saveUpload, SHARED_UPLOAD_ROOT } from "./uploads.ts";
 import { AdbRelay, parseReport } from "./adbRelay.ts";
 import { CcSwitch } from "./ccswitch.ts";
 import { NotifyStream } from "./notifyStream.ts";
+import { ChatRoomRelay } from "./chatroom.ts";
 import { CcSwitchBridge, type CcSwitchEvent } from "./ccswitchBridge.ts";
 import { readUsage } from "./ccswitchUsage.ts";
 import { registerHarnessWeb } from "./harness/webProxy.ts";
@@ -61,6 +64,55 @@ function originHost(origin: string): string | null {
 
 const webDist = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "web", "dist");
 
+/** 解析 Range 头。返回区间、null（无 / 不理解，按整文件 200）、或 "invalid"（越界，回 416）。 */
+function parseRange(header: string | undefined, size: number): { start: number; end: number } | null | "invalid" {
+  if (!header) return null;
+  const m = /^bytes=(\d*)-(\d*)$/.exec(header.trim());
+  if (!m) return null; // 多段或无法理解的 Range：退回整文件
+  const hasStart = m[1] !== "";
+  const hasEnd = m[2] !== "";
+  if (!hasStart && !hasEnd) return "invalid";
+  if (size === 0) return "invalid";
+  let start = hasStart ? Number(m[1]) : NaN;
+  let end = hasEnd ? Number(m[2]) : NaN;
+  if (!hasStart) {
+    // bytes=-N：最后 N 字节
+    start = Math.max(0, size - end);
+    end = size - 1;
+  } else if (!hasEnd) {
+    end = size - 1;
+  }
+  if (!Number.isFinite(start) || !Number.isFinite(end) || start > end || start < 0 || end >= size) return "invalid";
+  return { start, end };
+}
+
+/**
+ * 发送单个文件，支持 HTTP Range（断点续传、音视频拖动）与条件请求（ETag / If-Modified-Since → 304）。
+ * 调用方须在此之前设置好 Content-Type、Content-Disposition 以及（raw 预览）CSP sandbox + nosniff，
+ * 这些安全头在 200 / 206 / 304 三条路径上都会随响应发出。本函数只负责校验器、缓存与区间头。
+ */
+function serveFile(req: FastifyRequest, reply: FastifyReply, f: FileDownload, cacheControl: string) {
+  const etag = `W/"${f.size.toString(16)}-${Math.floor(f.mtimeMs).toString(16)}"`;
+  const lastModified = new Date(f.mtimeMs).toUTCString();
+  void reply.header("ETag", etag).header("Last-Modified", lastModified).header("Cache-Control", cacheControl).header("Accept-Ranges", "bytes");
+
+  const inm = req.headers["if-none-match"];
+  const ims = req.headers["if-modified-since"];
+  const notModified =
+    (inm !== undefined && inm === etag) ||
+    (inm === undefined && ims !== undefined && Number.isFinite(Date.parse(ims)) && Math.floor(f.mtimeMs / 1000) * 1000 <= Date.parse(ims));
+  if (notModified) return reply.code(304).send();
+
+  const range = parseRange(req.headers.range, f.size);
+  if (range === "invalid") return reply.code(416).header("Content-Range", `bytes */${f.size}`).send();
+  if (range) {
+    void reply.code(206).header("Content-Range", `bytes ${range.start}-${range.end}/${f.size}`).header("Content-Length", range.end - range.start + 1);
+    return reply.send(createReadStream(f.path, { start: range.start, end: range.end }));
+  }
+  void reply.header("Content-Length", f.size);
+  return reply.send(createReadStream(f.path));
+}
+
 export async function buildServer(config: Config, service: ProjdeckService, herdr: HerdrClient, push: PushService, notifyStream = new NotifyStream()) {
   const app = Fastify({
     logger: { level: process.env.LOG_LEVEL ?? "info" },
@@ -77,6 +129,11 @@ export async function buildServer(config: Config, service: ProjdeckService, herd
   const live = new LiveHub(service, herdr);
   const present = new PresentStore();
   app.addHook("onClose", async () => service.harness.close());
+  if (service.agyDesktop) {
+    service.agyDesktop.onChange = () => live.scheduleOverview();
+    service.agyDesktop.probeAsync();
+    app.addHook("onClose", async () => service.agyDesktop.close());
+  }
   service.onSeen = () => live.scheduleOverview();
   const stopThemeWatch = watchGhosttyTheme(() => live.broadcast({ type: "theme" }));
   app.addHook("onClose", async () => stopThemeWatch());
@@ -88,6 +145,11 @@ export async function buildServer(config: Config, service: ProjdeckService, herd
   app.addHook("onClose", async () => terminals.closeAll());
 
   await app.register(cookie);
+  // 响应压缩：目录列表、文本预览、编辑内容等 JSON/文本经 SSH 隧道传输时省 70-85% 字节。
+  // 默认只压 mime-db 标记可压缩的类型：图片 / tar.gz / 已预压缩的静态资源自动跳过；
+  // SSE（reply.hijack）与 WebSocket 不走 reply 生命周期，不受影响。
+  // 文件下载 / raw 预览走流式 + Range，单独用 { config: { compress: false } } 退出（见下方路由）。
+  await app.register(compress, { global: true, threshold: 1024, encodings: ["br", "gzip", "deflate"] });
   await app.register(multipart, { limits: { fileSize: MAX_UPLOAD_BYTES, files: 1 } });
   await app.register(websocket, { options: { perMessageDeflate: true, maxPayload: 64 * 1024 } });
 
@@ -316,7 +378,7 @@ export async function buildServer(config: Config, service: ProjdeckService, herd
       return null;
     }
   });
-  app.get("/app/projdeck.apk", async (_req, reply) => {
+  app.get("/app/projdeck.apk", { config: { compress: false } }, async (_req, reply) => {
     if (!existsSync(join(appDir, "projdeck.apk"))) throw httpError(404, "还没有发布安卓 App");
     void reply.header("Content-Type", "application/vnd.android.package-archive").header("Content-Disposition", 'attachment; filename="projdeck.apk"');
     return reply.sendFile("projdeck.apk", appDir, { maxAge: 0, cacheControl: false });
@@ -327,7 +389,7 @@ export async function buildServer(config: Config, service: ProjdeckService, herd
     void reply.header("Cache-Control", "no-store");
     return reply.send(readFileSync(join(appDir, "projdeck-agent.json"), "utf8"));
   });
-  app.get("/app/projdeck-agent.apk", async (_req, reply) => {
+  app.get("/app/projdeck-agent.apk", { config: { compress: false } }, async (_req, reply) => {
     if (!existsSync(join(appDir, "projdeck-agent.apk"))) throw httpError(404, "还没有发布被控端 App");
     void reply.header("Content-Type", "application/vnd.android.package-archive").header("Content-Disposition", 'attachment; filename="projdeck-agent.apk"');
     return reply.sendFile("projdeck-agent.apk", appDir, { maxAge: 0, cacheControl: false });
@@ -368,6 +430,25 @@ export async function buildServer(config: Config, service: ProjdeckService, herd
       ],
     };
   });
+  // AI 聊天室（agentchattr）的中转，见 chatroom.ts；和其他接口一样要求已登录
+  const chatRoom = new ChatRoomRelay(config.chatroomUrl, (m) => app.log.info(m));
+  app.get("/ws/chat", { websocket: true }, (socket, req) => chatRoom.attach(socket, String(req.headers["user-agent"] ?? "")));
+
+  /** 能在聊天室里新建的 agent 类型。agy / deepseek 经 projdeck 转发，各自占一个 projdeck 会话。 */
+  const CHAT_AGENT_BASES = new Set(["claude", "codex", "agy", "deepseek"]);
+
+  // 在聊天室里新建一个 agent 实例（claude / codex / agy / deepseek），可以顺便起个名字。
+  // 实际启动交给 agentchattr 的 start_agent.sh：它在 herdr 里开面板、注册、再改名。
+  app.post<{ Body: { base?: string; name?: string } }>("/api/chat/agents", async (req, reply) => {
+    const base = String(req.body?.base ?? "");
+    if (!CHAT_AGENT_BASES.has(base)) throw httpError(400, `不支持的 agent 类型：${base}`);
+    const name = String(req.body?.name ?? "").trim().slice(0, 20);
+    if (!existsSync(config.chatroomAgentsScript)) throw httpError(409, "找不到聊天室的启动脚本 start_agent.sh");
+    const child = spawn(config.chatroomAgentsScript, [base, name], { detached: true, stdio: "ignore", cwd: dirname(config.chatroomAgentsScript) });
+    child.unref();
+    return reply.status(202).send({ ok: true });
+  });
+
   app.get("/ws/adb", { websocket: true }, (socket) => {
     const link = adbRelay.attach({
       send: (f) => socket.send(f, { binary: true }),
@@ -390,12 +471,14 @@ export async function buildServer(config: Config, service: ProjdeckService, herd
   });
 
   // 安卓 App 的通知连接（见 notifyStream.ts）
-  app.get("/api/notify/stream", async (_req, reply) => {
+  app.get("/api/notify/stream", async (req, reply) => {
     reply.hijack();
-    notifyStream.add(reply.raw);
+    // App 重连时带上收到的最后一条通知的 id，断线期间的通知补发过来
+    const last = req.headers["last-event-id"];
+    notifyStream.add(reply.raw, typeof last === "string" ? last : null);
   });
   app.post("/api/notify/test", async () => {
-    const n = notifyStream.send({ title: "projdeck 测试通知", body: "能看到这条，说明 App 的通知可以正常收到", tag: "test", url: "/#/" });
+    const n = notifyStream.send({ title: "projdeck 测试通知", body: "能看到这条，说明 App 的通知可以正常收到", tag: "test", url: "/#/", event: "test" }, false);
     if (!n) throw httpError(409, "App 的通知连接还没有建立");
     return { ok: true };
   });
@@ -446,6 +529,12 @@ export async function buildServer(config: Config, service: ProjdeckService, herd
       live.reconnectHarness();
     }
     return service.harness.status();
+  });
+
+  app.post("/api/agy-desktop/recheck", async () => {
+    const status = (await service.agyDesktop?.recheck()) ?? { installed: false, acpReady: false };
+    live.scheduleOverview();
+    return status;
   });
 
   // ---- 会话 ----
@@ -545,23 +634,29 @@ export async function buildServer(config: Config, service: ProjdeckService, herd
 
   app.get<FilesReq>("/api/projects/:id/files", async (req) => listDir(rootOf(req), req.query.path ?? "", req.query.hidden === "1"));
 
-  app.get<FilesReq>("/api/projects/:id/files/download", async (req, reply) => {
+  // 流式 + Range，关闭压缩：octet-stream 在 mime-db 里标记可压缩，不关掉的话几乎所有二进制下载
+  // 都会被白白 gzip（已压缩格式纯浪费 CPU）并丢掉 Content-Length / 进度条。
+  app.get<FilesReq>("/api/projects/:id/files/download", { config: { compress: false } }, async (req, reply) => {
     const f = await openForDownload(rootOf(req), req.query.path ?? "");
     void reply.header("Content-Type", f.contentType).header("Content-Disposition", disposition("attachment", f.name));
-    if (f.size !== undefined) void reply.header("Content-Length", f.size);
-    return reply.send(f.stream);
+    if (f.isDir) return reply.send(f.stream); // 文件夹：tar.gz 流，无 Range
+    return serveFile(req, reply, f, "private, no-cache");
   });
 
-  /** 图片预览。只内联图片，并加沙箱 CSP：防止 SVG / HTML 等在本站域名下执行脚本。 */
-  app.get<FilesReq>("/api/projects/:id/files/raw", async (req, reply) => {
+  /**
+   * 预览原文件：图片 / 音视频内联（加沙箱 CSP 防止 SVG / HTML 在本站域名下执行脚本），其余作为附件。
+   * 支持 Range（音视频拖动进度）与 ETag/304（重复查看、网格缩略图与预览弹窗复用同一 URL 时零字节复用）。
+   */
+  app.get<FilesReq>("/api/projects/:id/files/raw", { config: { compress: false } }, async (req, reply) => {
     const f = await openForDownload(rootOf(req), req.query.path ?? "");
-    const inline = /^image\/(png|jpeg|gif|webp)$/.test(f.contentType);
+    if (f.isDir) throw httpError(400, "文件夹不能预览");
+    const inline = /^(image\/(png|jpeg|gif|webp)|video\/|audio\/)/.test(f.contentType);
     void reply
       .header("Content-Type", inline ? f.contentType : "application/octet-stream")
       .header("Content-Disposition", disposition(inline ? "inline" : "attachment", f.name))
       .header("Content-Security-Policy", "default-src 'none'; sandbox")
       .header("X-Content-Type-Options", "nosniff");
-    return reply.send(f.stream);
+    return serveFile(req, reply, f, "private, no-cache");
   });
 
   app.get<FilesReq>("/api/projects/:id/files/text", async (req) => {
@@ -626,7 +721,7 @@ export async function buildServer(config: Config, service: ProjdeckService, herd
     const result = await saveUpload(root, file.filename, file.mimetype, file.file);
     if (file.file.truncated) {
       await unlink(result.path).catch(() => {});
-      throw httpError(413, "文件超过 50MB");
+      throw httpError(413, "文件超过 1GB");
     }
     return result;
   });

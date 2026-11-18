@@ -55,6 +55,13 @@ class MainActivity : FlutterActivity() {
                     else result.error("harness", "无法打开 Harness，请检查连接地址与系统 WebView", null)
                 }
                 "notificationsEnabled" -> result.success(Prefs.notificationsEnabled(this))
+                // 当前打开着的会话（null 表示没有）：App 在前台看着它时，它的通知不弹
+                "setViewing" -> {
+                    viewingPane = call.argument<String>("paneId")
+                    result.success(null)
+                }
+                // 通知横幅、锁屏通知等在系统设置里打开（小米、华为、OPPO 等默认不弹横幅）
+                "openNotificationSettings" -> result.success(openNotificationSettings())
                 "setNotifications" -> {
                     val on = call.argument<Boolean>("on") == true
                     if (!on) {
@@ -151,8 +158,14 @@ class MainActivity : FlutterActivity() {
      * 必须在 onResume 里做：进程刚启动、界面还没出来时系统把 App 当成后台，会拒绝启动前台服务
      * （日志里是 "Background start not allowed"），这就是更新后转发一直起不来的原因。
      */
+    override fun onPause() {
+        resumed = false
+        super.onPause()
+    }
+
     override fun onResume() {
         super.onResume()
+        resumed = true
         try {
             if (Prefs.notificationsEnabled(this)) NotifyService.start(this)
             if (Prefs.relayEnabled(this)) AdbRelayService.start(this)
@@ -170,6 +183,26 @@ class MainActivity : FlutterActivity() {
             Intent().setClassName("com.miui.securitycenter", "com.miui.permcenter.autostart.AutoStartManagementActivity"),
             Intent().setClassName("com.coloros.safecenter", "com.coloros.safecenter.startupapp.StartupAppListActivity"),
             Intent().setClassName("com.oplus.battery", "com.oplus.startupapp.view.StartupAppListActivity"),
+            Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")),
+        )
+        for (intent in candidates) {
+            try {
+                startActivity(intent)
+                return true
+            } catch (_: Exception) {
+                // 换下一个
+            }
+        }
+        return false
+    }
+
+    /** 打开「完成和需处理」这类通知的系统设置（横幅 / 悬浮通知、锁屏、声音）；打不开就退到 App 的通知设置。 */
+    private fun openNotificationSettings(): Boolean {
+        val candidates = listOf(
+            Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+                .putExtra(Settings.EXTRA_APP_PACKAGE, packageName)
+                .putExtra(Settings.EXTRA_CHANNEL_ID, NotifyService.CHANNEL_ALERTS),
+            Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, packageName),
             Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:$packageName")),
         )
         for (intent in candidates) {
@@ -303,6 +336,7 @@ class MainActivity : FlutterActivity() {
     @Deprecated("System document picker callback")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         if (harnessViews?.onActivityResult(requestCode, resultCode, data) == true) return
+        if (terminalViews?.onActivityResult(requestCode, resultCode, data) == true) return
         super.onActivityResult(requestCode, resultCode, data)
     }
 
@@ -330,5 +364,11 @@ class MainActivity : FlutterActivity() {
 
     companion object {
         private const val REQ_NOTIFY = 2
+
+        @Volatile private var resumed = false
+        @Volatile private var viewingPane: String? = null
+
+        /** App 正在前台，并且打开着这个会话。 */
+        fun isViewing(paneId: String): Boolean = resumed && viewingPane == paneId
     }
 }

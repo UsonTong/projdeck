@@ -72,12 +72,18 @@ export function SessionActions(props: {
     icon: session.hidden ? EyeIcon : EyeOffIcon,
     run: () => void api.setHidden(session.paneId, !session.hidden).catch(fail),
   });
-  if (session.kind === "harness" && session.status === "working") {
+  if ((session.kind === "harness" || session.kind === "agyDesktop") && session.status === "working") {
     actions.push({ key: "cancel", label: "停止生成", icon: SquareIcon, run: () => void api.cancel(session.paneId).catch(fail) });
   }
   if (session.kind === "codex") actions.push({ key: "codex", label: "选择对话记录", icon: HistoryIcon, run: () => setCodexPicker(true) });
   if (session.kind !== "shell") {
-    actions.push({ key: "archive", label: session.kind === "harness" ? "归档（保留 Harness 对话）" : "归档（关闭 pane，保留对话）", icon: ArchiveIcon, run: () => void archive() });
+    const archiveLabel =
+      session.kind === "harness"
+        ? "归档（保留 Harness 对话）"
+        : session.kind === "agyDesktop"
+          ? "归档（保留桌面版对话）"
+          : "归档（关闭 pane，保留对话）";
+    actions.push({ key: "archive", label: archiveLabel, icon: ArchiveIcon, run: () => void archive() });
   }
 
   return (

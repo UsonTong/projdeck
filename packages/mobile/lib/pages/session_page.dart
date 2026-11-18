@@ -31,15 +31,24 @@ class SessionPage extends StatefulWidget {
 }
 
 class _SessionPageState extends State<SessionPage> {
+  /// 当前打开着的会话。左右滑切换时新页面先于旧页面销毁创建，旧页面不能把新页面的登记清掉。
+  static String? _viewing;
+
   final _term = GlobalKey<TerminalPaneState>();
   SessionView? _view;
   bool _ghostty = true;
   double _dragX = 0;
   bool _dragFromEdge = false;
 
+  /// 上一次看到的状态：看着的时候从「工作中」变成完成，提示一下。
+  SessionStatus? _lastStatus;
+
   @override
   void initState() {
     super.initState();
+    // 告诉原生端正在看这个会话：App 在前台时它的完成通知不弹（已经看到了）
+    _viewing = widget.paneId;
+    Native.setViewing(widget.paneId);
     // 每个会话单独记住上次看的是终端还是对话：返回再进来还是那个视图
     SharedPreferences.getInstance().then((p) {
       if (mounted) setState(() => _ghostty = p.getBool('ghosttyTerminal') ?? true);
@@ -47,6 +56,28 @@ class _SessionPageState extends State<SessionPage> {
         final saved = p.getString('view:${widget.paneId}') ?? p.getString('view');
         setState(() => _view = saved == 'chat' ? SessionView.chat : SessionView.terminal);
       }
+    });
+  }
+
+  @override
+  void dispose() {
+    if (_viewing == widget.paneId) {
+      _viewing = null;
+      Native.setViewing(null);
+    }
+    super.dispose();
+  }
+
+  /// 看着的会话完成了：轻震一下并提示（App 在前台时系统通知不弹）。
+  void _watchStatus(Session s) {
+    final before = _lastStatus;
+    _lastStatus = s.status;
+    if (before != SessionStatus.working || s.status == SessionStatus.working || s.status == SessionStatus.blocked) return;
+    if (s.status == SessionStatus.unknown && !s.isExternal) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      HapticFeedback.mediumImpact();
+      toast(context, '${kindLabel[s.kind] ?? ''} 完成了');
     });
   }
 
@@ -93,6 +124,7 @@ class _SessionPageState extends State<SessionPage> {
       );
     }
     final (s, project) = found;
+    _watchStatus(s);
     final view = !s.supportsTerminal
         ? SessionView.chat
         : !s.supportsChat
@@ -103,6 +135,12 @@ class _SessionPageState extends State<SessionPage> {
     final prev = i > 0 ? order[i - 1].paneId : null;
     final next = i >= 0 && i < order.length - 1 ? order[i + 1].paneId : null;
     final status = statusLabel[s.status];
+    final statusColor = switch (s.status) {
+      SessionStatus.working => p.working,
+      SessionStatus.blocked => p.blocked,
+      SessionStatus.done => p.done,
+      _ => p.mutedFg,
+    };
     // 安卓端直接用 WebView 跑网页的 ghostty-web 引擎；其他平台保留原生 xterm 作为后备。
     final ghosttyWeb = defaultTargetPlatform == TargetPlatform.android && !kIsWeb && _ghostty;
 
@@ -141,22 +179,46 @@ class _SessionPageState extends State<SessionPage> {
                       child: AnimatedSlide(
                         offset: Offset(_dragX / 400, 0),
                         duration: _dragX == 0 ? const Duration(milliseconds: 200) : Duration.zero,
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text(
-                              s.title,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
-                            ),
-                            Text(
-                              '${project?.note ?? project?.name ?? '未归属'}${status != null ? ' · $status' : ''}',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(fontSize: 12, color: p.mutedFg),
-                            ),
-                          ],
+                        // 点标题改名（电脑上 herdr 侧栏 / 原版 DeepSeek 里同步显示）
+                        child: GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () => renameSession(context, s),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Row(
+                                children: [
+                                  Flexible(
+                                    child: Text(
+                                      s.title,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w500),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 4),
+                                  Icon(Icons.edit_outlined, size: 13, color: p.mutedFg),
+                                ],
+                              ),
+                              Text.rich(
+                                TextSpan(
+                                  children: [
+                                    TextSpan(text: project?.note ?? project?.name ?? '未归属'),
+                                    if (status != null) ...[
+                                      const TextSpan(text: ' · '),
+                                      TextSpan(
+                                        text: s.status == SessionStatus.working ? '$status…' : status,
+                                        style: TextStyle(color: statusColor, fontWeight: FontWeight.w600),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(fontSize: 12, color: p.mutedFg),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                     ),
@@ -166,6 +228,15 @@ class _SessionPageState extends State<SessionPage> {
                   ],
                 ),
               ),
+            ),
+            // 状态条：工作中是一条走动的进度条，需处理是红条。高度固定，状态变化时终端不会跟着改尺寸
+            SizedBox(
+              height: 2,
+              child: s.status == SessionStatus.working
+                  ? LinearProgressIndicator(minHeight: 2, color: p.working, backgroundColor: p.working.withValues(alpha: 0.15))
+                  : s.status == SessionStatus.blocked
+                  ? ColoredBox(color: p.blocked)
+                  : null,
             ),
             Expanded(
               child: s.isHarness
@@ -304,7 +375,7 @@ class _ChatViewState extends State<_ChatView> {
   }
 
   bool get _uploading => _attachments.any((a) => a.uploaded == null && a.error == null);
-  bool get _generating => widget.session.isHarness && widget.session.status == SessionStatus.working;
+  bool get _generating => (widget.session.isHarness || widget.session.isAgyDesktop) && widget.session.status == SessionStatus.working;
 
   Future<void> _cancel() async {
     if (_cancelling) return;
@@ -368,6 +439,14 @@ class _ChatViewState extends State<_ChatView> {
               style: TextStyle(fontSize: 12, color: p.blocked),
             ),
           ),
+        if (widget.session.isAgyDesktop && widget.session.readOnly)
+          Padding(
+            padding: const EdgeInsets.all(12),
+            child: Text(
+              app.overview?.agyDesktop?.error ?? 'Antigravity 桌面版当前为只读模式，需先在本机终端执行 agy acp --app-data-dir antigravity --login。',
+              style: TextStyle(fontSize: 12, color: p.mutedFg),
+            ),
+          ),
         if (widget.session.status == SessionStatus.blocked && widget.onTerminal != null)
           Material(
             color: p.blocked.withValues(alpha: 0.12),
@@ -391,7 +470,7 @@ class _ChatViewState extends State<_ChatView> {
               ),
             ),
           ),
-        Container(
+        if (!widget.session.readOnly) Container(
           decoration: BoxDecoration(
             color: p.card,
             border: Border(top: BorderSide(color: p.border)),

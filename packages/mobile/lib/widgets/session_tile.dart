@@ -11,7 +11,15 @@ import '../theme.dart';
 import 'agent_icon.dart';
 import 'common.dart';
 
-const kindLabel = {SessionKind.claude: 'Claude', SessionKind.codex: 'Codex', SessionKind.pi: 'Pi', SessionKind.agy: 'Antigravity', SessionKind.shell: '终端', SessionKind.harness: 'DeepSeek'};
+const kindLabel = {
+  SessionKind.claude: 'Claude',
+  SessionKind.codex: 'Codex',
+  SessionKind.pi: 'Pi',
+  SessionKind.agy: 'Agy',
+  SessionKind.agyDesktop: 'Agy 桌面',
+  SessionKind.shell: '终端',
+  SessionKind.harness: 'DeepSeek',
+};
 const statusLabel = {SessionStatus.working: '工作中', SessionStatus.blocked: '需处理', SessionStatus.done: '已完成'};
 
 Future<void> openHarnessWeb(BuildContext context) async {
@@ -27,7 +35,7 @@ void openSession(BuildContext context, String paneId) {
   Navigator.of(context).push(MaterialPageRoute(builder: (_) => SessionPage(paneId: paneId)));
 }
 
-/// 列表里的一个会话：点开进入；左滑露出「隐藏 / 归档（临时终端是关闭）」；长按弹出全部操作。
+/// 列表里的一个会话：点开进入；左滑露出「改名 / 隐藏 / 归档（临时终端是关闭）」；长按弹出全部操作。
 class SessionTile extends StatelessWidget {
   final Session session;
   final Project? project;
@@ -52,8 +60,15 @@ class SessionTile extends StatelessWidget {
       groupTag: 'sessions',
       endActionPane: ActionPane(
         motion: const BehindMotion(),
-        extentRatio: 0.42,
+        extentRatio: 0.6,
         children: [
+          SlidableAction(
+            onPressed: (_) => renameSession(context, s),
+            backgroundColor: p.fg.withValues(alpha: 0.85),
+            foregroundColor: p.bg,
+            icon: Icons.edit_outlined,
+            label: '改名',
+          ),
           SlidableAction(
             onPressed: (_) => run(context, () => AppScope.read(context).api.setHidden(s.paneId, !s.hidden)),
             backgroundColor: p.secondary,
@@ -146,8 +161,9 @@ Future<void> closeSession(BuildContext context, Session s) async {
   if (context.mounted) await run(context, () => AppScope.read(context).api.close(s.paneId));
 }
 
+/// 改名：Claude / Codex 等终端会话的名字在电脑上的 herdr 侧栏里同步显示；DeepSeek 在原版里同步显示。
 Future<void> renameSession(BuildContext context, Session s) async {
-  final v = await promptText(context, title: '重命名会话', initial: s.title, hint: '留空恢复自动标题');
+  final v = await promptText(context, title: '改名', initial: s.title, hint: s.isHarness ? '对话名称' : '留空恢复自动标题');
   if (v == null || v == s.title || !context.mounted) return;
   await run(context, () => AppScope.read(context).api.rename(s.paneId, v.isEmpty ? null : v));
 }
@@ -160,7 +176,7 @@ void sessionMenu(BuildContext context, Session s, Project? project) {
     subtitle: shortPath(s.cwd),
     actions: [
       SheetAction(Icons.open_in_new_rounded, '打开', () => openSession(context, s.paneId)),
-      SheetAction(Icons.edit_outlined, '重命名', () => renameSession(context, s)),
+      SheetAction(Icons.edit_outlined, '改名', () => renameSession(context, s)),
       if (s.renamed) SheetAction(Icons.restart_alt_rounded, '恢复自动标题', () => run(context, () => app.api.rename(s.paneId, null))),
       if (project != null) SheetAction(Icons.folder_open_rounded, '项目文件', () => FilesPage.open(context, project)),
       SheetAction(Icons.copy_rounded, '复制目录路径', () {
@@ -173,7 +189,7 @@ void sessionMenu(BuildContext context, Session s, Project? project) {
         s.hidden ? '取消隐藏' : '隐藏',
         () => run(context, () => app.api.setHidden(s.paneId, !s.hidden)),
       ),
-      if (s.kind != SessionKind.shell) SheetAction(Icons.archive_outlined, s.isHarness ? '归档（保留对话）' : '归档（关闭 pane，保留对话）', () => archiveSession(context, s)),
+      if (s.kind != SessionKind.shell) SheetAction(Icons.archive_outlined, s.isExternal ? '归档（保留对话）' : '归档（关闭 pane，保留对话）', () => archiveSession(context, s)),
       if (s.kind == SessionKind.shell) SheetAction(Icons.close_rounded, '关闭终端', () => closeSession(context, s), destructive: true),
     ],
   );

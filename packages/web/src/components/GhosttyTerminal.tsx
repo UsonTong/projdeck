@@ -15,6 +15,7 @@ import {
 import { Spinner } from "@/components/ui/spinner";
 import { attachMouse, attachTextInput } from "@/lib/ghosttyInput";
 import { copyText } from "@/lib/clipboard";
+import { fetchAsFile, readDrop, shellQuote } from "@/lib/drop";
 import { cn } from "@/lib/utils";
 import { patchRenderer } from "@/lib/ghosttyRender";
 import { attachTouch, type SelectionGeometry } from "@/lib/ghosttyTouch";
@@ -370,9 +371,14 @@ export const GhosttyTerminal = forwardRef<TerminalHandle, Props>(function Ghostt
         return;
       }
       const msg = JSON.parse(String(ev.data)) as
-        { t: "error"; message: string } | { t: "exit" } | { t: "size"; follow: { cols: number; rows: number } | null };
+        | { t: "error"; message: string }
+        | { t: "exit" }
+        | { t: "size"; follow: { cols: number; rows: number } | null; changed?: boolean };
       if (msg.t === "size") {
         const was = followRef.current;
+        // 换了网格（别的查看端改了尺寸）：先清掉按旧宽度折行的画面，程序收到 SIGWINCH 后会整屏重画
+        const gridChanged = !!msg.follow && (!was || was.cols !== msg.follow.cols || was.rows !== msg.follow.rows);
+        if (msg.changed && gridChanged) term.write("\x1b[H\x1b[2J");
         followRef.current = msg.follow;
         if (msg.follow) applyFollow();
         else if (was) {
@@ -527,10 +533,27 @@ export const GhosttyTerminal = forwardRef<TerminalHandle, Props>(function Ghostt
       void handleFiles(files);
     };
     const onDrop = (e: DragEvent) => {
-      const files = [...(e.dataTransfer?.files ?? [])];
-      if (!files.length || !propsRef.current.onFile) return;
-      e.preventDefault();
-      void handleFiles(files);
+      if (!e.dataTransfer) return;
+      e.preventDefault(); // 否则浏览器可能直接打开拖进来的图片或链接
+      const drop = readDrop(e.dataTransfer);
+      const canUpload = !!propsRef.current.onFile;
+      if (drop.files.length && canUpload) return void handleFiles(drop.files);
+      if (drop.urls.length && canUpload) {
+        void (async () => {
+          for (const url of drop.urls) {
+            try {
+              await handleFiles([await fetchAsFile(url)]);
+            } catch (err) {
+              toast.error(`无法读取拖入的图片：${(err as Error).message}`);
+            }
+          }
+        })();
+        return;
+      }
+      // 本机文件（微信缓存里的图片等）：浏览器读不到内容，像桌面终端一样粘贴路径
+      if (drop.paths.length) return termRef.current?.paste(drop.paths.map(shellQuote).join(" ") + " ");
+      if (drop.text) return termRef.current?.paste(drop.text);
+      toast.error(`拖入的内容无法识别（${drop.types.join(", ") || "无数据"}），可以先复制再按 Ctrl+V 粘贴`);
     };
     const onDragOver = (e: DragEvent) => e.preventDefault();
     el.addEventListener("paste", onPaste, true);

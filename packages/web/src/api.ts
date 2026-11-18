@@ -1,4 +1,5 @@
 import type {
+  AgyDesktopStatus,
   ArchivedSession,
   CcSwitchStatus,
   CcUsage,
@@ -54,6 +55,7 @@ export const api = {
 
   harness: () => request<HarnessStatus>("GET", "/api/harness"),
   connectHarness: (connectionUrl: string) => request<HarnessStatus>("PUT", "/api/harness", { connectionUrl }),
+  recheckAgyDesktop: () => request<AgyDesktopStatus>("POST", "/api/agy-desktop/recheck"),
   cancel: (paneId: string) => request("POST", `${pane(paneId)}/cancel`),
   overview: () => request<Overview>("GET", "/api/overview"),
   // 推送通知
@@ -97,6 +99,8 @@ export const api = {
   reorderProjects: (ids: string[]) => request("POST", "/api/projects/order", { ids }),
   androidApp: () => request<{ version: string; size: number; builtAt: string } | null>("GET", "/api/app"),
   notifyTest: () => request<void>("POST", "/api/notify/test").then(() => undefined),
+  /** 在聊天室里新建一个 agent 实例，name 为空就保留 claude-2 这样的默认名。 */
+  createChatAgent: (base: "claude" | "codex" | "agy" | "deepseek", name: string) => request<void>("POST", "/api/chat/agents", { base, name }),
   rename: (paneId: string, label: string | null) => request("POST", `${pane(paneId)}/rename`, { label }),
   moveBefore: (paneId: string, beforePaneId: string | null) => request("POST", `${pane(paneId)}/move-before`, { beforePaneId }),
   moveToProject: (paneId: string, projectId: string) => request("POST", `${pane(paneId)}/project`, { projectId }),

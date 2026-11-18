@@ -13,7 +13,7 @@ function fixture(herdrOnline = false) {
   const calls: string[] = [];
   const project: Project = { id: "project", name: "demo", path: "/tmp/demo", createdAt: "", archived: false, defaultAgent: "claude", agentArgs: defaultArgs };
   const archive: ArchivedSession[] = [];
-  const state = { sticky: {} as Record<string, string>, hiddenTerminals: [] as string[], hiddenConversations: [] as string[], harnessDismissed: [] as string[], seenDone: [] as string[], harnessFresh: {} as Record<string, string> };
+  const state = { sticky: {} as Record<string, string>, hiddenTerminals: [] as string[], hiddenConversations: [] as string[], harnessDismissed: [] as string[], agyDesktopDismissed: [] as string[], agyDesktopTitles: {} as Record<string, string>, seenDone: [] as string[], harnessFresh: {} as Record<string, string> };
   const store = {
     projects: [project], archive, state, settings: { autoTrust: true, timeZone: null },
     getProject: (id: string) => { assert.equal(id, project.id); return project; },

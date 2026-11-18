@@ -52,25 +52,29 @@ export function ProjectSettingsDialog(props: { project: ProjectView; open: boole
               variant="outline"
               value={project.defaultAgent}
               onValueChange={(v) => v && void api.updateProject(project.id, { defaultAgent: v as AgentKind }).catch(fail)}
-              className="w-full flex-wrap"
+              className="grid w-full grid-cols-3"
             >
-              <ToggleGroupItem value="claude" className="flex-1 basis-[30%] min-w-0 gap-1.5">
+              <ToggleGroupItem value="claude" className="gap-2">
                 <AgentIcon kind="claude" size="xs" />
                 Claude
               </ToggleGroupItem>
-              <ToggleGroupItem value="codex" className="flex-1 basis-[30%] min-w-0 gap-1.5">
+              <ToggleGroupItem value="codex" className="gap-2">
                 <AgentIcon kind="codex" size="xs" />
                 Codex
               </ToggleGroupItem>
-              <ToggleGroupItem value="pi" className="flex-1 basis-[30%] min-w-0 gap-1.5">
+              <ToggleGroupItem value="pi" className="gap-2">
                 <AgentIcon kind="pi" size="xs" />
                 Pi
               </ToggleGroupItem>
-              <ToggleGroupItem value="agy" className="flex-1 basis-[30%] min-w-0 gap-1.5">
+              <ToggleGroupItem value="agy" className="gap-2">
                 <AgentIcon kind="agy" size="xs" />
-                Antigravity
+                Agy
               </ToggleGroupItem>
-              <ToggleGroupItem value="harness" className="flex-1 basis-[30%] min-w-0 gap-1.5">
+              <ToggleGroupItem value="agyDesktop" className="gap-2">
+                <AgentIcon kind="agyDesktop" size="xs" />
+                Agy 桌面
+              </ToggleGroupItem>
+              <ToggleGroupItem value="harness" className="gap-2">
                 <AgentIcon kind="harness" size="xs" />
                 DeepSeek
               </ToggleGroupItem>

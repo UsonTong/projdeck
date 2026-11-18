@@ -141,6 +141,9 @@ class Api {
   Future<void> startHerdr() => post('/api/herdr/start');
   Future<void> notifyTest() => post('/api/notify/test');
 
+  /// 在聊天室里新建一个 agent 实例（claude / codex），name 为空就保留 claude-2 这样的默认名。
+  Future<void> createChatAgent(String base, String name) => post('/api/chat/agents', {'base': base, 'name': name});
+
   // ---- 上传 ----
 
   Future<dynamic> _upload(String path, List<LocalFile> files) async {

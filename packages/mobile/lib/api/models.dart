@@ -1,6 +1,6 @@
 // 与 packages/shared/src/index.ts 对应的数据结构（只取 App 用到的字段）。
 
-enum SessionKind { claude, codex, pi, agy, shell, harness }
+enum SessionKind { claude, codex, pi, agy, agyDesktop, shell, harness }
 
 enum SessionStatus { working, idle, blocked, done, unknown }
 
@@ -11,11 +11,13 @@ class SessionCapabilities {
   final bool terminal;
   final bool chat;
   final bool keys;
+  final bool readOnly;
 
   SessionCapabilities.fromJson(Map<String, dynamic> j)
     : terminal = j['terminal'] == true,
       chat = j['chat'] == true,
-      keys = j['keys'] == true;
+      keys = j['keys'] == true,
+      readOnly = j['readOnly'] == true;
 }
 
 class Session {
@@ -53,9 +55,12 @@ class Session {
       restoreError = j['restoreError'];
 
   bool get isHarness => backend == 'harness' || kind == SessionKind.harness || paneId.startsWith('harness:');
-  bool get supportsTerminal => !isHarness && (capabilities?.terminal ?? true);
+  bool get isAgyDesktop => backend == 'agy-desktop' || kind == SessionKind.agyDesktop || paneId.startsWith('agy-desktop:');
+  bool get isExternal => isHarness || isAgyDesktop;
+  bool get supportsTerminal => !isExternal && (capabilities?.terminal ?? true);
   bool get supportsChat => capabilities?.chat ?? (kind != SessionKind.shell);
   bool get supportsKeys => supportsTerminal && (capabilities?.keys ?? true);
+  bool get readOnly => capabilities?.readOnly == true;
 }
 
 class Project {
@@ -128,8 +133,20 @@ class PresentedResource {
       path = j['path'] ?? '';
 }
 
+class AgyDesktopStatus {
+  final bool installed;
+  final bool acpReady;
+  final String? error;
+
+  AgyDesktopStatus.fromJson(Map<String, dynamic> j)
+    : installed = j['installed'] == true,
+      acpReady = j['acpReady'] == true,
+      error = j['error'];
+}
+
 class Overview {
   final HarnessStatus? harness;
+  final AgyDesktopStatus? agyDesktop;
   final bool herdrOnline;
   final String? herdrError;
   final List<Project> projects;
@@ -140,6 +157,7 @@ class Overview {
 
   Overview.fromJson(Map<String, dynamic> j)
     : harness = j['harness'] is Map<String, dynamic> ? HarnessStatus.fromJson(j['harness']) : null,
+      agyDesktop = j['agyDesktop'] is Map<String, dynamic> ? AgyDesktopStatus.fromJson(j['agyDesktop']) : null,
       herdrOnline = j['herdr']?['online'] == true,
       herdrError = j['herdr']?['error'],
       projects = [for (final p in (j['projects'] as List? ?? [])) Project.fromJson(p)],

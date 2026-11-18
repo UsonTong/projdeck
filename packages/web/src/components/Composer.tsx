@@ -175,7 +175,7 @@ export function Composer(props: {
                   <PaperclipIcon />
                 </InputGroupButton>
               </TooltipTrigger>
-              <TooltipContent>添加图片或文件（最大 50MB）</TooltipContent>
+              <TooltipContent>添加图片或文件（最大 1GB）</TooltipContent>
             </Tooltip>
           )}
           <span className="ml-auto hidden text-xs text-muted-foreground md:inline">

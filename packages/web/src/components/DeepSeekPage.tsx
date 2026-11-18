@@ -1,7 +1,9 @@
 import type { Session } from "@projdeck/shared";
-import { ArrowLeftIcon, ExternalLinkIcon } from "lucide-react";
-import { useMemo } from "react";
+import { ArrowLeftIcon, ExternalLinkIcon, PencilIcon } from "lucide-react";
+import { useMemo, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { api } from "../api.ts";
+import { InlineInput } from "./InlineInput.tsx";
 import { formatDateTime, useTimeZone } from "@/lib/time";
 import { useLive } from "../live.ts";
 import { openSession } from "../router.ts";
@@ -46,24 +48,47 @@ export function DeepSeekPage() {
         ) : (
           <div className="mx-auto flex max-w-2xl flex-col gap-1">
             {sessions.map((s) => (
-                <button
-                  key={s.paneId}
-                  onClick={() => openSession(s.paneId)}
-                  className="flex items-center gap-3 rounded-lg px-3 py-2.5 text-left transition-colors hover:bg-accent/60"
-                >
-                  <AgentIcon kind="harness" size="sm" />
-                  <span className="min-w-0 flex-1">
-                    <span className="block truncate text-sm font-medium">{s.title}</span>
-                    <span className="block truncate text-xs text-muted-foreground">
-                      {projectOf(s)} · {s.cwd}
-                      {s.activeAt ? ` · ${formatDateTime(new Date(s.activeAt).toISOString(), timeZone)}` : ""}
-                    </span>
-                  </span>
-                </button>
+              <DeepSeekRow key={s.paneId} session={s} project={projectOf(s)} time={s.activeAt ? formatDateTime(new Date(s.activeAt).toISOString(), timeZone) : ""} />
             ))}
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+/** 一个 DeepSeek 对话：点开；行尾的笔可以改名（原版 DeepSeek 里也同步显示）。 */
+function DeepSeekRow({ session: s, project, time }: { session: Session; project: string; time: string }) {
+  const [renaming, setRenaming] = useState(false);
+  return (
+    <div className="group/row relative flex items-center gap-3 rounded-lg px-3 py-2.5 transition-colors hover:bg-accent/60">
+      <AgentIcon kind="harness" size="sm" />
+      <span className="min-w-0 flex-1">
+        {renaming ? (
+          <InlineInput
+            label="对话名称"
+            initial={s.title}
+            placeholder="对话名称"
+            onSave={(v) => api.rename(s.paneId, v || null)}
+            onDone={() => setRenaming(false)}
+            className="relative z-10 -my-0.5"
+          />
+        ) : (
+          // after: 伪元素铺满整行，整行可点；改名按钮用 z-10 浮在上面
+          <button className="block w-full truncate text-left text-sm font-medium after:absolute after:inset-0" onClick={() => openSession(s.paneId)}>
+            {s.title}
+          </button>
+        )}
+        <span className="block truncate text-xs text-muted-foreground">
+          {project} · {s.cwd}
+          {time ? ` · ${time}` : ""}
+        </span>
+      </span>
+      {!renaming && (
+        <Button variant="ghost" size="icon-sm" className="relative z-10 shrink-0 text-muted-foreground" aria-label="改名" title="改名" onClick={() => setRenaming(true)}>
+          <PencilIcon />
+        </Button>
+      )}
     </div>
   );
 }

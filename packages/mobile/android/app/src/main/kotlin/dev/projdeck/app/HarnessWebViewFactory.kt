@@ -11,7 +11,6 @@ import android.webkit.ValueCallback
 import android.webkit.WebView
 import android.widget.FrameLayout
 import android.widget.TextView
-import android.widget.Toast
 import io.flutter.plugin.common.StandardMessageCodec
 import io.flutter.plugin.platform.PlatformView
 import io.flutter.plugin.platform.PlatformViewFactory
@@ -24,40 +23,16 @@ import org.json.JSONObject
  * Harness 前端，通过自定义事件切换会话，避免每次都等 “Loading plugins…”。
  */
 class HarnessWebViewFactory(private val activity: Activity) : PlatformViewFactory(StandardMessageCodec.INSTANCE) {
-    private var pendingOwner: PlatformView? = null
-    private var pendingFiles: ValueCallback<Array<Uri>>? = null
+    private val files = WebFileChooser(activity, REQ_FILES)
     private var cached: Cached? = null
 
     override fun create(context: Context, viewId: Int, args: Any?): PlatformView = HarnessView(context, args as? Map<*, *>)
 
-    private fun chooseFiles(owner: PlatformView, callback: ValueCallback<Array<Uri>>, picker: Intent) {
-        pendingFiles?.onReceiveValue(null)
-        pendingOwner = owner
-        pendingFiles = callback
-        try {
-            activity.startActivityForResult(picker, REQ_FILES)
-        } catch (_: Exception) {
-            cancelFiles(owner)
-            Toast.makeText(activity, "无法打开系统文件选择器", Toast.LENGTH_SHORT).show()
-        }
-    }
+    private fun chooseFiles(owner: PlatformView, callback: ValueCallback<Array<Uri>>, picker: Intent) = files.choose(owner, callback, picker)
 
-    private fun cancelFiles(owner: PlatformView) {
-        if (pendingOwner !== owner) return
-        val callback = pendingFiles
-        pendingFiles = null
-        pendingOwner = null
-        callback?.onReceiveValue(null)
-    }
+    private fun cancelFiles(owner: PlatformView) = files.cancel(owner)
 
-    fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean {
-        if (requestCode != REQ_FILES) return false
-        val callback = pendingFiles
-        pendingFiles = null
-        pendingOwner = null
-        callback?.onReceiveValue(HarnessWebActivity.selectedFiles(resultCode, data))
-        return true
-    }
+    fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?): Boolean = files.onActivityResult(requestCode, resultCode, data)
 
     /** Activity 真正销毁时清掉保留的 WebView，避免泄漏。 */
     fun disposeCache() {

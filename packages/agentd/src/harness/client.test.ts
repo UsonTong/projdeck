@@ -52,7 +52,9 @@ async function fixture(t: TestContext, host = "127.0.0.1") {
   let exchanges = 0;
   let initial: Json = snapshot();
   const settings = { connectStatus: 302, redirect: "./api/remote.mux", cookie: true,
-    rpcStatus: 200, rpcFailure: false, wrongId: false, hang: false, wsStatus: 101 };
+    rpcStatus: 200, rpcFailure: false, wrongId: false, hang: false, wsStatus: 101,
+    // dsh 0.2+：GET /?token= → 303 ./ 并下发会话 Cookie；false 时模拟只有 /connect 的旧版
+    modern: false };
   const replies: Record<string, unknown> = {
     list: { items: [
       { sessionId: "s1", updatedAt: 1700000000000, running: true, agentAvailable: true, cwd: "/work",
@@ -71,6 +73,15 @@ async function fixture(t: TestContext, host = "127.0.0.1") {
     const url = new URL(req.url!, "http://fake.invalid");
     const log = { url: req.url!, cookie: req.headers.cookie, message: undefined as Json | undefined };
     requests.push(log);
+    if (settings.modern && url.pathname === "/" && url.searchParams.has("token")) {
+      exchanges++;
+      if (url.searchParams.get("token") !== TOKEN) { res.writeHead(401).end(); return; }
+      assert.equal(req.headers.cookie, undefined);
+      const cookie = `dsh-session=fake-${exchanges}`;
+      peers.set(cookie, { connected: false });
+      res.writeHead(303, { location: "./", "set-cookie": `${cookie}; Path=/; HttpOnly; SameSite=Strict` }).end();
+      return;
+    }
     if (url.pathname === "/connect") {
       exchanges++;
       if (url.searchParams.get("token") !== TOKEN || settings.connectStatus !== 302) {
@@ -247,12 +258,25 @@ test("握手不跟随任何非预期重定向，也不把 Cookie/token 发给目
     await assert.rejects(f.client.configure(f.url), /重定向/);
     assert.equal(f.client.status().online, false);
   }
-  assert.equal(f.requests.length, 4);
+  // 每次先试 dsh 0.2 的 /?token=（旧版返回 404），再走旧版 /connect
+  assert.equal(f.requests.length, 8);
+  assert.equal(f.requests.filter((r) => r.url.startsWith("/connect")).length, 4);
   assert.equal(f.wsRequests.length, 0);
   await assert.rejects(readFile(f.file), { code: "ENOENT" });
   f.settings.redirect = "./api/remote.mux";
   f.settings.cookie = false;
   await assert.rejects(f.client.configure(f.url), /Cookie/);
+});
+
+test("dsh 0.2：首页 token 换 Cookie 后直接连 mux，不再请求 /connect", async (t) => {
+  const f = await fixture(t);
+  f.settings.modern = true;
+  await f.client.configure(f.url);
+  assert.equal(f.client.status().online, true);
+  assert.equal((await f.client.list()).length, 3);
+  assert.equal(f.requests.filter((r) => r.url.startsWith("/connect")).length, 0);
+  assert.equal(f.wsRequests.length, 1);
+  assert.match(f.wsRequests[0]!.cookie ?? "", /^dsh-session=/);
 });
 
 test("localhost 与 IPv6 loopback 地址可用", async (t) => {

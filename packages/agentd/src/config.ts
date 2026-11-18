@@ -25,6 +25,10 @@ export interface Config {
   ccswitchInspector: string;
   /** 远程 adb：电脑上的 adb 连这个本机端口，经手机 App 转给手机的 adbd。 */
   adbRelayPort: number;
+  /** AI 聊天室（agentchattr）的本机地址，手机经 /ws/chat 中转连过去。 */
+  chatroomUrl: string;
+  /** 在聊天室里新建 agent 用的启动脚本（agentchattr 的 start_agent.sh）。 */
+  chatroomAgentsScript: string;
 }
 
 const defaults: Config = {
@@ -39,6 +43,8 @@ const defaults: Config = {
   uploadRetentionDays: 30,
   ccswitchInspector: "127.0.0.1:47930",
   adbRelayPort: 15555,
+  chatroomUrl: "http://127.0.0.1:8300",
+  chatroomAgentsScript: join(home, "projects", "agentchattr", "start_agent.sh"),
 };
 
 export function readJson<T>(file: string, fallback: T): T {
@@ -66,6 +72,8 @@ export function loadConfig(): Config {
   if (process.env.PROJDECK_HERDR_SOCKET) config.herdrSocket = process.env.PROJDECK_HERDR_SOCKET;
   if (process.env.PROJDECK_ADB_RELAY_PORT) config.adbRelayPort = Number(process.env.PROJDECK_ADB_RELAY_PORT);
   if (process.env.PROJDECK_CCSWITCH_INSPECTOR) config.ccswitchInspector = process.env.PROJDECK_CCSWITCH_INSPECTOR;
+  if (process.env.PROJDECK_CHATROOM_URL) config.chatroomUrl = process.env.PROJDECK_CHATROOM_URL;
+  if (process.env.PROJDECK_CHATROOM_SCRIPT) config.chatroomAgentsScript = process.env.PROJDECK_CHATROOM_SCRIPT;
   if (process.env.PROJDECK_HERDR_UNIT) config.herdrUnit = process.env.PROJDECK_HERDR_UNIT;
   if (process.env.PROJDECK_PORT) config.port = Number(process.env.PROJDECK_PORT);
   if (process.env.PROJDECK_HOST) config.host = process.env.PROJDECK_HOST;

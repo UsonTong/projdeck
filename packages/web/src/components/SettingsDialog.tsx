@@ -108,6 +108,7 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
           <DialogDescription>保存在你的电脑上，所有设备共享，改了立即生效。</DialogDescription>
         </DialogHeader>
         <HarnessSettings />
+        <AgyDesktopSettings />
         <div className="flex min-w-0 flex-col gap-2">
           <div className="text-sm font-medium">通知（这台设备）</div>
           <p className="text-xs text-muted-foreground">
@@ -243,5 +244,46 @@ export function SettingsDialog({ open, onOpenChange }: { open: boolean; onOpenCh
         </div>
       </DialogContent>
     </Dialog>
+  );
+}
+
+function AgyDesktopSettings() {
+  const { overview } = useLive();
+  const state = overview?.agyDesktop;
+  const [busy, setBusy] = useState(false);
+  const recheck = async () => {
+    setBusy(true);
+    try {
+      const next = await api.recheckAgyDesktop();
+      toast.success(next.acpReady ? "Antigravity ACP 已就绪" : "已检测，当前为只读模式");
+    } catch (err) {
+      toast.error((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <section className="flex min-w-0 flex-col gap-2">
+      <div className="flex items-center justify-between gap-2 text-sm font-medium">
+        Antigravity 桌面版
+        <span className="text-xs font-normal text-muted-foreground">
+          {!state?.installed ? "未检测到" : state.acpReady ? "双向对话已就绪" : "只读模式"}
+        </span>
+      </div>
+      <p className="text-xs leading-relaxed text-muted-foreground">
+        自动读取本机 ~/.gemini/antigravity 会话、状态与通知；双向发消息与新建通过 agy acp 桥接。
+      </p>
+      {state?.installed && (
+        <div className="flex items-center justify-between gap-2">
+          <span className="min-w-0 flex-1 text-xs text-muted-foreground">
+            {state.acpReady ? "ACP 已授权，可在网页直接发消息和新建会话。" : (state.error ?? "需在本机执行 agy acp --app-data-dir antigravity --login")}
+          </span>
+          <Button size="sm" variant="outline" disabled={busy} onClick={() => void recheck()}>
+            {busy && <Spinner />}
+            重新检测
+          </Button>
+        </div>
+      )}
+    </section>
   );
 }

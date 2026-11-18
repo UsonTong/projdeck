@@ -13,6 +13,8 @@ import {
   SettingsIcon,
   Trash2Icon,
   XCircleIcon,
+  PencilIcon,
+  MessagesSquareIcon,
 } from "lucide-react";
 import { Eye, EyeOff, Plus, X } from "lucide";
 import { MorphIcon } from "morphicons/react";
@@ -57,7 +59,7 @@ import { cn } from "@/lib/utils";
 import { api } from "../api.ts";
 import { useLive } from "../live.ts";
 import { useFlip } from "../lib/flip.ts";
-import { openCcSwitch, openDeepSeek, openDevices, openFiles, openHarness, openSession } from "../router.ts";
+import { openCcSwitch, openChatRoom, openDeepSeek, openDevices, openFiles, openHarness, openSession } from "../router.ts";
 import { AddProjectDialog } from "./AddProject.tsx";
 import { InlineInput } from "./InlineInput.tsx";
 import { AgentIcon } from "./AgentIcon.tsx";
@@ -104,9 +106,9 @@ export function OverviewPage({ activePane, activeFiles, enter }: { activePane: s
 
   return (
     <div className={cn("flex min-h-0 flex-1 flex-col", enter)}>
-      {/* 一行：左边切换列表，右边操作 */}
-      <header className="flex items-center gap-1 px-3 pt-[calc(0.75rem+env(safe-area-inset-top))] pb-2">
-        <Tabs value={tab} onValueChange={(v) => setTab(v as Tab)} className="min-w-0 flex-1">
+      {/* 左边切换列表，右边操作。放不下一行时（侧栏、手机）操作按钮换到上面单独一行（wrap-reverse），切换标签不被挤掉字 */}
+      <header className="flex flex-wrap-reverse items-center gap-x-1 gap-y-1.5 px-3 pt-[calc(0.75rem+env(safe-area-inset-top))] pb-2">
+        <Tabs value={tab} onValueChange={(v) => setTab(v as Tab)} className="min-w-[13rem] flex-1">
           <TabsList className="w-full">
             <TabsTrigger value="projects">项目</TabsTrigger>
             <TabsTrigger value="unassigned">
@@ -119,7 +121,7 @@ export function OverviewPage({ activePane, activeFiles, enter }: { activePane: s
             </TabsTrigger>
           </TabsList>
         </Tabs>
-        <div className="flex shrink-0 items-center">
+        <div className="ml-auto flex shrink-0 items-center">
           {hiddenCount > 0 && (
             <IconAction label={showHidden ? "不显示隐藏的会话" : `显示隐藏的会话（${hiddenCount}）`} onClick={() => setShowHidden(!showHidden)}>
               <MorphIcon icon={showHidden ? Eye : EyeOff} />
@@ -132,6 +134,9 @@ export function OverviewPage({ activePane, activeFiles, enter }: { activePane: s
           )}
           <IconAction label="DeepSeek 对话" onClick={openDeepSeek}>
             <AgentIcon kind="harness" size="xs" />
+          </IconAction>
+          <IconAction label="AI 聊天室：让 Claude、Codex 等一起讨论" onClick={openChatRoom}>
+            <MessagesSquareIcon />
           </IconAction>
           <IconAction label="设备：连进来的手机" onClick={() => openDevices()}>
             <SmartphoneIcon />
@@ -370,7 +375,9 @@ function ProjectGroup(props: {
 }) {
   const { project, sessions, activePane, drag } = props;
   const { overview } = useLive();
-  const availableAgents = AGENT_KINDS.filter((k) => k !== "harness" || overview?.harness?.configured);
+  const availableAgents = AGENT_KINDS.filter(
+    (k) => (k !== "harness" || overview?.harness?.configured) && (k !== "agyDesktop" || overview?.agyDesktop?.acpReady),
+  );
   const rowsRef = useRef<HTMLDivElement>(null);
   useFlip(rowsRef);
   const [settings, setSettings] = useState(false);
@@ -522,7 +529,8 @@ function SessionRow({
   handle?: ReactNode;
 }) {
   const projectId = project?.id ?? null;
-  const swipe = useSwipeReveal(SWIPE_BUTTON * 2);
+  // 左滑露出三个按钮：改名、隐藏、归档（临时终端是关闭）
+  const swipe = useSwipeReveal(SWIPE_BUTTON * 3);
   const archive = async () => {
     if (s.status === "working") {
       const ok = await confirmDialog({
@@ -563,7 +571,14 @@ function SessionRow({
         <div data-flip={s.paneId} className="motion-rise relative overflow-hidden rounded-lg">
           {/* 左滑露出的操作，在行的下面 */}
           {swipe.offset < 0 && (
-            <div className="absolute inset-y-0 right-0 flex text-xs font-medium" style={{ width: SWIPE_BUTTON * 2 }}>
+            <div className="absolute inset-y-0 right-0 flex text-xs font-medium" style={{ width: SWIPE_BUTTON * 3 }}>
+              <button
+                className="flex flex-1 flex-col items-center justify-center gap-1 bg-primary/85 text-primary-foreground"
+                onClick={() => (swipe.close(), setRenaming(true))}
+              >
+                <PencilIcon className="size-[18px]" />
+                改名
+              </button>
               <button
                 className="flex flex-1 flex-col items-center justify-center gap-1 bg-secondary text-secondary-foreground"
                 onClick={() => (swipe.close(), void api.setHidden(s.paneId, !s.hidden).catch(fail))}
@@ -627,6 +642,9 @@ function SessionRow({
               </div>
             </div>
             <div className={cn("relative z-10 flex shrink-0 items-center", ROW_ACTIONS)}>
+              <IconAction label="改名（电脑上 herdr 里也同步显示）" onClick={() => setRenaming(true)}>
+                <PencilIcon />
+              </IconAction>
               {!projectId && s.kind !== "shell" && (
                 <IconAction label={`把会话启动时的目录 ${shortPath(s.cwd)} 导入为项目`} onClick={() => void importFolder()}>
                   <FolderInputIcon />
@@ -774,13 +792,14 @@ function UnassignedTab({ sessions, activePane }: { sessions: Session[]; activePa
     useSensor(TouchSensor, { activationConstraint: { distance: 4 } }),
   );
 
+  const isHerdr = (s: Session) => !s.backend || s.backend === "herdr";
   const onDragEnd = ({ active, over }: DragEndEvent) => {
     setTimeout(() => (draggedRef.current = false), 0);
     if (!over || active.id === over.id) return;
-    const ids = shown.filter((s) => s.backend !== "harness").map((s) => s.paneId);
+    const ids = shown.filter(isHerdr).map((s) => s.paneId);
     if (!ids.includes(String(active.id)) || !ids.includes(String(over.id))) return;
     const next = arrayMove(ids, ids.indexOf(String(active.id)), ids.indexOf(String(over.id)));
-    setOptimistic([...next, ...shown.filter((s) => s.backend === "harness").map((s) => s.paneId)]);
+    setOptimistic([...next, ...shown.filter((s) => !isHerdr(s)).map((s) => s.paneId)]);
     const index = next.indexOf(String(active.id));
     void api.moveBefore(String(active.id), next[index + 1] ?? null).catch((err) => {
       setOptimistic(null);
@@ -798,7 +817,9 @@ function UnassignedTab({ sessions, activePane }: { sessions: Session[]; activePa
     }
   };
   // 新开会话：一个 + 按钮，弹出 agent / 终端选择框
-  const available = AGENT_KINDS.filter((k) => k !== "harness" || overview?.harness?.configured);
+  const available = AGENT_KINDS.filter(
+    (k) => (k !== "harness" || overview?.harness?.configured) && (k !== "agyDesktop" || overview?.agyDesktop?.acpReady),
+  );
   const starters = (
     <div className="flex shrink-0 items-center">
       <IconAction label="新开会话" onClick={() => setPickingAgent(true)}>
@@ -825,8 +846,8 @@ function UnassignedTab({ sessions, activePane }: { sessions: Session[]; activePa
       </SortSwitch>
       {sort === "herdr" ? (
         <DndContext sensors={sensors} collisionDetection={closestCenter} onDragStart={() => (draggedRef.current = true)} onDragEnd={onDragEnd}>
-          <SortableContext items={shown.filter((s) => s.backend !== "harness").map((s) => s.paneId)} strategy={verticalListSortingStrategy}>
-            {shown.filter((s) => s.backend !== "harness").map((s) => (
+          <SortableContext items={shown.filter(isHerdr).map((s) => s.paneId)} strategy={verticalListSortingStrategy}>
+            {shown.filter(isHerdr).map((s) => (
               <SortableRow key={s.paneId} session={s} active={s.paneId === activePane} draggedRef={draggedRef} touch={touch} />
             ))}
           </SortableContext>
@@ -834,7 +855,7 @@ function UnassignedTab({ sessions, activePane }: { sessions: Session[]; activePa
       ) : (
         shown.map((s) => <SessionRow key={s.paneId} session={s} project={null} active={s.paneId === activePane} />)
       )}
-      {sort === "herdr" && shown.filter((s) => s.backend === "harness").map((s) => (
+      {sort === "herdr" && shown.filter((s) => !isHerdr(s)).map((s) => (
         <SessionRow key={s.paneId} session={s} project={null} active={s.paneId === activePane} />
       ))}
       {picker}

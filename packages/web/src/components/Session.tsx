@@ -123,9 +123,10 @@ export function SessionPage({ paneId }: { paneId: string }) {
   }
 
   const { session, project } = found;
-  const hasTerminal = session.capabilities?.terminal ?? session.kind !== "harness";
-  // 临时终端、以及没有可解析对话记录的 agent（如 Antigravity）没有对话视图
+  const hasTerminal = session.capabilities?.terminal ?? (session.kind !== "harness" && session.kind !== "agyDesktop");
+  // 临时终端、以及没有对话记录的 agent（如 Antigravity 命令行）没有对话视图
   const hasChat = session.capabilities?.chat ?? session.kind !== "shell";
+  const readOnly = session.capabilities?.readOnly === true;
   // 不属于项目的会话没有文件视图
   let view: View = chosenView ?? openedView.current ?? preferredView;
   if (view === "bubbles" && !hasChat) view = "terminal";
@@ -224,6 +225,16 @@ export function SessionPage({ paneId }: { paneId: string }) {
       {session.kind === "harness" && session.status === "blocked" && (
         <p role="status" className="border-b px-3 py-2 text-sm text-amber-500">Harness 正在等待确认，请在原版 Harness 界面处理。</p>
       )}
+      {session.kind === "agyDesktop" && readOnly && (
+        <div role="status" className="flex flex-wrap items-center justify-between gap-2 border-b bg-muted/40 px-3 py-2 text-xs text-muted-foreground">
+          <span>
+            {overview.agyDesktop?.error ?? "Antigravity 桌面版当前为只读模式；如需从网页发消息，请先在本机执行 agy acp --app-data-dir antigravity --login。"}
+          </span>
+          <Button size="xs" variant="outline" onClick={() => void api.recheckAgyDesktop().then(() => toast.success("已刷新 ACP 状态"), fail)}>
+            重新检测
+          </Button>
+        </div>
+      )}
       <div className="flex min-h-0 flex-1 flex-col">
         {view === "terminal" && session.restoreError ? (
           <Empty className="flex-1">
@@ -320,7 +331,7 @@ export function SessionPage({ paneId }: { paneId: string }) {
         }}
       />
 
-      {(view === "bubbles" || (view === "terminal" && composerOpen)) && (
+      {!readOnly && (view === "bubbles" || (view === "terminal" && composerOpen)) && (
         <Composer
           paneId={paneId}
           kind={session.kind}
