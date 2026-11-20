@@ -1,5 +1,5 @@
 import type { Session } from "@projdeck/shared";
-import { AArrowDownIcon, AArrowUpIcon, ArchiveIcon, CheckIcon, EllipsisIcon, EyeIcon, EyeOffIcon, HistoryIcon, PencilIcon, SquareIcon, type LucideIcon } from "lucide-react";
+import { AArrowDownIcon, AArrowUpIcon, ArchiveIcon, CheckIcon, EllipsisIcon, EyeIcon, EyeOffIcon, HistoryIcon, PencilIcon, RotateCwIcon, SquareIcon, type LucideIcon } from "lucide-react";
 import { Fragment, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -13,6 +13,7 @@ import { formatDateTime, useTimeZone } from "@/lib/time";
 import { api } from "../api.ts";
 import { openSession } from "../router.ts";
 import { confirmDialog } from "./Confirm.tsx";
+import { canRestart } from "../lib/restart.ts";
 
 const fail = (err: unknown) => toast.error((err as Error).message);
 
@@ -58,6 +59,26 @@ export function SessionActions(props: {
     }
   };
 
+  const restart = async () => {
+    const busy = session.status === "working" || session.status === "blocked";
+    const ok = await confirmDialog({
+      title: "重启并接着聊？",
+      description:
+        (busy ? "这个会话正在工作或等你确认，重启会打断它。" : "") +
+        "会在原来的终端里退出再重新打开，接上原来的对话。用 CC Switch 换了供应商或模型后用这个，让会话改用新的配置。",
+      action: "重启",
+      destructive: busy,
+    });
+    if (!ok) return;
+    const t = toast.loading("正在重启…");
+    try {
+      await api.restartSession(session.paneId, busy);
+      toast.success("已重启，接着聊吧", { id: t });
+    } catch (err) {
+      toast.error((err as Error).message, { id: t });
+    }
+  };
+
   const actions: Action[] = [];
   if (props.fontSize !== null) {
     actions.push(
@@ -76,6 +97,7 @@ export function SessionActions(props: {
     actions.push({ key: "cancel", label: "停止生成", icon: SquareIcon, run: () => void api.cancel(session.paneId).catch(fail) });
   }
   if (session.kind === "codex") actions.push({ key: "codex", label: "选择对话记录", icon: HistoryIcon, run: () => setCodexPicker(true) });
+  if (canRestart(session)) actions.push({ key: "restart", label: "重启并接着聊（换供应商后用）", icon: RotateCwIcon, run: () => void restart() });
   if (session.kind !== "shell") {
     const archiveLabel =
       session.kind === "harness"

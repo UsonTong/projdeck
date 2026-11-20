@@ -43,6 +43,22 @@ const ALLOWED_KEYS = new Set([
   "ctrl+c", "ctrl+d", "ctrl+l", "ctrl+r", "1", "2", "3", "4", "5", "6", "7", "8", "9", "y", "n",
 ]);
 
+/** 在原 pane 里重启后用这些参数接上原对话（与恢复归档相同）。 */
+function resumeArgs(kind: AgentKind, conversationId: string): string[] {
+  return kind === "claude"
+    ? ["--resume", conversationId]
+    : kind === "pi"
+      ? ["--session", conversationId]
+      : kind === "agy"
+        ? ["--conversation", conversationId]
+        : ["resume", conversationId];
+}
+
+/** 能「重启并接着聊」的会话：跑在 herdr 终端里、能按对话 id 恢复的 agent。 */
+const RESTARTABLE = new Set<SessionKind>(["claude", "codex", "pi", "agy"]);
+
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
 /** 终端标题前缀的状态符号（✳ ◐ ⠹ 等），显示时去掉。 */
 function cleanTitle(title: string | undefined): string {
   return (title ?? "").replace(/^[^\p{L}\p{N}~/.]+/u, "").trim();
@@ -786,19 +802,38 @@ export class ProjdeckService {
     // 原目录不在项目里时（例如在上级目录启动后手动移到项目的会话），记为 sticky 让它仍归在原项目
     const paneId = await this.openPane(project, existsSync(item.cwd) ? item.cwd : (project?.path ?? homedir()));
     if (project) this.store.setSticky(await this.terminalIdOf(paneId), project.id);
-    const resumeArgs =
-      item.kind === "claude"
-        ? ["--resume", item.conversationId]
-        : item.kind === "pi"
-          ? ["--session", item.conversationId]
-          : item.kind === "agy"
-            ? ["--conversation", item.conversationId]
-            : ["resume", item.conversationId];
-    await this.launchAgent(paneId, project, item.kind, resumeArgs);
+    await this.launchAgent(paneId, project, item.kind, resumeArgs(item.kind, item.conversationId));
     this.store.archive = this.store.archive.filter((a) => a.id !== archiveId);
     this.store.saveArchive();
     this.snapshot = undefined;
     return { paneId };
+  }
+
+  /**
+   * 在原来的终端里重启 agent 并接上原对话。用 CC Switch 换了供应商 / 模型后用：Claude、Codex 只在启动时
+   * 读一次接口地址和密钥，开着的会话要重启才会改用新的。正在工作 / 等确认的会话默认不动（force 才动）。
+   */
+  async restartSession(paneId: string, force = false): Promise<void> {
+    const { session, projectId } = await this.lookup(paneId);
+    if (!RESTARTABLE.has(session.kind)) throw httpError(400, "这个会话不能重启接着聊");
+    if (!session.conversationId) throw httpError(409, "还没识别出这个会话的对话，没法接着聊（先发一条消息再试）");
+    if ((session.status === "working" || session.status === "blocked") && !force) {
+      throw httpError(409, session.status === "working" ? "会话正在工作，等它停下来再重启" : "会话在等你确认，处理完再重启");
+    }
+    const kind = session.kind as AgentKind;
+    const conversationId = session.conversationId;
+    const agentIn = async () => (await this.herdr.listAgents()).some((a) => a.pane_id === paneId);
+    // 退出 agent：第一下 Ctrl+C 清掉输入框里的草稿（或打断），再按一次退出；不行再试 Ctrl+D。
+    // agent 退出后多按的一下落在 shell 上，只是换一行提示符。
+    for (let i = 0; i < 6 && (await agentIn()); i++) {
+      await this.herdr.sendKeys(paneId, [i < 4 ? "ctrl+c" : "ctrl+d"]);
+      await sleep(i === 0 ? 300 : 600);
+    }
+    if (await agentIn()) throw httpError(500, "agent 没有退出，请在终端里手动退出后再试");
+    await sleep(400); // 等 shell 提示符回来
+    const project = projectId ? this.store.getProject(projectId) : null;
+    await this.launchAgent(paneId, project, kind, resumeArgs(kind, conversationId));
+    this.snapshot = undefined;
   }
 
   deleteArchive(archiveId: string): void {

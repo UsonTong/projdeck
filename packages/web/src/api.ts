@@ -57,6 +57,8 @@ export const api = {
   connectHarness: (connectionUrl: string) => request<HarnessStatus>("PUT", "/api/harness", { connectionUrl }),
   recheckAgyDesktop: () => request<AgyDesktopStatus>("POST", "/api/agy-desktop/recheck"),
   cancel: (paneId: string) => request("POST", `${pane(paneId)}/cancel`),
+  /** 在原终端里重启 agent 并接上原对话（换了 CC Switch 供应商后用）。 */
+  restartSession: (paneId: string, force = false) => request("POST", `${pane(paneId)}/restart`, { force }),
   overview: () => request<Overview>("GET", "/api/overview"),
   // 推送通知
   pushKey: () => request<{ publicKey: string }>("GET", "/api/push/key"),

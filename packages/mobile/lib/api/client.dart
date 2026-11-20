@@ -128,6 +128,9 @@ class Api {
   Future<void> keys(String paneId, List<String> keys) => post('${pane(paneId)}/keys', {'keys': keys});
   Future<void> cancel(String paneId) => post('${pane(paneId)}/cancel');
 
+  /// 在原终端里重启 agent 并接上原对话（换了 CC Switch 供应商后用）。
+  Future<void> restartSession(String paneId, {bool force = false}) => post('${pane(paneId)}/restart', {'force': force});
+
   /// 服务器上发布的安卓 App 版本（没有发布过返回 null）。
   Future<Map<String, dynamic>?> androidApp() async {
     final v = await get('/api/app');

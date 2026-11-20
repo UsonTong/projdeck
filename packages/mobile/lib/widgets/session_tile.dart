@@ -156,6 +156,58 @@ Future<void> archiveSession(BuildContext context, Session s) async {
   if (context.mounted) await run(context, () => AppScope.read(context).api.archive(s.paneId), success: '已归档');
 }
 
+/// 能「重启并接着聊」的会话：herdr 终端里、已识别出对话的 agent。
+bool canRestart(Session s) =>
+    const [SessionKind.claude, SessionKind.codex, SessionKind.pi, SessionKind.agy].contains(s.kind) && s.conversationId != null;
+
+bool _busy(Session s) => s.status == SessionStatus.working || s.status == SessionStatus.blocked;
+
+/// 在原来的终端里退出再重新打开，接上原对话。CC Switch 换了供应商 / 模型后用。
+Future<void> restartSession(BuildContext context, Session s) async {
+  final busy = _busy(s);
+  final ok = await confirm(
+    context,
+    title: '重启并接着聊？',
+    body: '${busy ? '这个会话正在工作或等你确认，重启会打断它。' : ''}会在原来的终端里退出再重新打开，接上原来的对话。用 CC Switch 换了供应商或模型后用这个，让会话改用新的配置。',
+    action: '重启',
+    destructive: busy,
+  );
+  if (!ok || !context.mounted) return;
+  await run(context, () => AppScope.read(context).api.restartSession(s.paneId, force: busy), success: '已重启，接着聊吧');
+}
+
+/// 换了某个应用的供应商后，问要不要重启还开着的同类会话（正在工作 / 等确认的跳过）。
+Future<void> offerRestartAfterSwitch(BuildContext context, String app, String appLabel, String providerName) async {
+  final kind = {'claude': SessionKind.claude, 'codex': SessionKind.codex}[app];
+  final o = AppScope.read(context).overview;
+  if (kind == null || o == null) return;
+  final sessions = [...o.projects.expand((p) => p.sessions), ...o.unassigned].where((s) => s.kind == kind && canRestart(s)).toList();
+  if (sessions.isEmpty) return;
+  final busy = sessions.where(_busy).length;
+  final idle = sessions.length - busy;
+  final ok = await confirm(
+    context,
+    title: '${sessions.length} 个 $appLabel 会话还在用旧供应商',
+    body: '开着的会话不会自动改用「$providerName」，要在原来的终端里重启一下（会接上原来的对话）。'
+        '${busy > 0 ? '其中 $busy 个正在工作或等你确认，会跳过，之后可以在会话菜单里单独重启。' : ''}',
+    action: idle == 0 ? '知道了' : '重启 $idle 个',
+  );
+  if (!ok || idle == 0 || !context.mounted) return;
+  final api = AppScope.read(context).api;
+  var done = 0;
+  final errors = <String>[];
+  for (final s in sessions.where((s) => !_busy(s))) {
+    try {
+      await api.restartSession(s.paneId);
+      done++;
+    } catch (e) {
+      errors.add('${s.title}：$e');
+    }
+  }
+  if (!context.mounted) return;
+  toast(context, errors.isEmpty ? '已重启 $done 个会话' : '重启了 $done 个，${errors.length} 个失败：${errors.first}', error: errors.isNotEmpty);
+}
+
 Future<void> closeSession(BuildContext context, Session s) async {
   if (!await confirm(context, title: '关闭这个终端？', body: '终端里正在运行的程序会被结束。', action: '关闭', destructive: true)) return;
   if (context.mounted) await run(context, () => AppScope.read(context).api.close(s.paneId));
@@ -189,6 +241,7 @@ void sessionMenu(BuildContext context, Session s, Project? project) {
         s.hidden ? '取消隐藏' : '隐藏',
         () => run(context, () => app.api.setHidden(s.paneId, !s.hidden)),
       ),
+      if (canRestart(s)) SheetAction(Icons.restart_alt_rounded, '重启并接着聊（换供应商后用）', () => restartSession(context, s)),
       if (s.kind != SessionKind.shell) SheetAction(Icons.archive_outlined, s.isExternal ? '归档（保留对话）' : '归档（关闭 pane，保留对话）', () => archiveSession(context, s)),
       if (s.kind == SessionKind.shell) SheetAction(Icons.close_rounded, '关闭终端', () => closeSession(context, s), destructive: true),
     ],

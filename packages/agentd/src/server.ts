@@ -555,6 +555,13 @@ export async function buildServer(config: Config, service: ProjdeckService, herd
     return { ok: true };
   });
 
+  // 重启会话里的 agent 并接上原对话（换了 CC Switch 供应商后用）
+  app.post<PaneParams & { Body: { force?: boolean } }>("/api/sessions/:paneId/restart", async (req) => {
+    await service.restartSession(req.params.paneId, req.body?.force === true);
+    live.scheduleOverview();
+    return { ok: true };
+  });
+
   app.post<PaneParams>("/api/sessions/:paneId/cancel", async (req) => {
     await service.cancel(req.params.paneId);
     live.scheduleOverview();

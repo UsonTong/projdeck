@@ -8,7 +8,9 @@ import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip
 import { formatDateTime, useTimeZone } from "@/lib/time";
 import { cn } from "@/lib/utils";
 import { api } from "../api.ts";
-import { useWide } from "../live.ts";
+import { live, useWide } from "../live.ts";
+import { restartAll, sessionsOfApp } from "../lib/restart.ts";
+import { confirmDialog } from "./Confirm.tsx";
 import { openCcSwitch, openSession } from "../router.ts";
 
 /*
@@ -204,6 +206,28 @@ function CcSwitchLite({ section, offer }: { section: string; offer: { enabling: 
 // 供应商
 // ---------------------------------------------------------------------------
 
+/**
+ * 切换后：开着的会话还在用旧供应商（启动时读一次配置），问要不要现在重启它们接着聊。
+ * 正在工作 / 等确认的跳过，以后可以在会话菜单里单独重启。
+ */
+async function offerRestart(app: CcSwitchApp, providerName: string) {
+  const sessions = sessionsOfApp(live.overview, app.app);
+  if (sessions.length === 0) return;
+  const busy = sessions.filter((s) => s.status === "working" || s.status === "blocked").length;
+  const ok = await confirmDialog({
+    title: `${sessions.length} 个 ${app.label} 会话还在用旧供应商`,
+    description:
+      `开着的会话不会自动改用「${providerName}」，要在原来的终端里重启一下（会接上原来的对话）。` +
+      (busy ? `其中 ${busy} 个正在工作或等你确认，会跳过，之后可以在会话菜单里单独重启。` : ""),
+    action: busy === sessions.length ? "知道了" : `重启 ${sessions.length - busy} 个`,
+  });
+  if (!ok || busy === sessions.length) return;
+  const t = toast.loading("正在重启会话…");
+  const [done, skipped, errors] = await restartAll(sessions);
+  if (errors.length) toast.error(`重启了 ${done} 个，${errors.length} 个失败`, { id: t, description: errors.join("\n") });
+  else toast.success(`已重启 ${done} 个会话` + (skipped ? `，跳过 ${skipped} 个正在工作的` : ""), { id: t });
+}
+
 function ProvidersView({ app, onStatus }: { app: CcSwitchApp; onStatus: (s: CcSwitchStatus) => void }) {
   const [switching, setSwitching] = useState<string | null>(null);
   const pick = async (id: string) => {
@@ -216,6 +240,7 @@ function ProvidersView({ app, onStatus }: { app: CcSwitchApp; onStatus: (s: CcSw
       toast.success(`${app.label} 已切换到 ${name}`, {
         description: `之后新开的 ${app.label} 会话生效` + (r.launched ? "（已在后台启动 CC Switch）" : ""),
       });
+      void offerRestart(app, name);
     } catch (err) {
       toast.error((err as Error).message);
     } finally {
@@ -226,7 +251,8 @@ function ProvidersView({ app, onStatus }: { app: CcSwitchApp; onStatus: (s: CcSw
   return (
     <div className="mx-auto flex max-w-2xl flex-col gap-3 p-4">
       <p className="text-xs text-muted-foreground">
-        点一下切换，和在 CC Switch 里切换完全一样（由它完成），改的是电脑上的全局配置：之后新开的 {app.label} 会话生效，正在运行的不受影响。
+        点一下切换，和在 CC Switch 里切换完全一样（由它完成），改的是电脑上的全局配置：之后新开的 {app.label} 会话生效；
+        开着的会话切换后会问你要不要重启接着聊，也可以在会话的「更多」菜单里单独重启。
       </p>
       {app.providers.length === 0 && (
         <div className="rounded-xl border border-dashed p-4 text-sm text-muted-foreground">

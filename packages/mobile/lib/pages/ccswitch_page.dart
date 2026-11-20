@@ -5,6 +5,7 @@ import '../api/ccswitch.dart';
 import '../state.dart';
 import '../theme.dart';
 import '../widgets/common.dart';
+import '../widgets/session_tile.dart' show offerRestartAfterSwitch;
 
 /// CC Switch（AI 编程工具的供应商管理器）：用量统计，各应用的供应商（点一下切换，由电脑上的 CC Switch 完成），
 /// MCP、Prompts、Skills（经调试端口操作电脑上的 CC Switch）。栏目可以左右滑动切换。
@@ -650,6 +651,7 @@ class _ProvidersTabState extends State<_ProvidersTab> {
       final st = await run(context, api.ccStatus);
       if (st != null) widget.onStatus(st);
       if (mounted) toast(context, '${widget.app.label} 已切换到 ${pr.name}，之后新开的会话生效${r.launched ? '（已在后台启动 CC Switch）' : ''}');
+      if (mounted) await offerRestartAfterSwitch(context, widget.app.app, widget.app.label, pr.name);
     }
     if (mounted) setState(() => _switching = null);
   }
