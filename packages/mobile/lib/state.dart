@@ -124,8 +124,7 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
         if (page['reset'] == true) {
           t.entries = entries;
         } else {
-          final seen = {for (final e in t.entries) e.id};
-          t.entries = [...t.entries, ...entries.where((e) => !seen.contains(e.id))];
+          t.entries = mergeEntries(t.entries, entries);
         }
         t.conversationId = page['conversationId'];
         t.loaded = true;

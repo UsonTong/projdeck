@@ -44,6 +44,10 @@ class MainActivity : FlutterActivity() {
         val terminals = TerminalWebViewFactory(this)
         terminalViews = terminals
         flutterEngine.platformViewsController.registry.registerViewFactory("projdeck/terminal", terminals)
+        // 远程协助页的远程画面（网页客户端）
+        flutterEngine.platformViewsController.registry.registerViewFactory(
+            "projdeck/remoteview", RemoteViewFactory(flutterEngine.dartExecutor.binaryMessenger),
+        )
         val ch = MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "projdeck/native")
         channel = ch
         ch.setMethodCallHandler { call, result ->

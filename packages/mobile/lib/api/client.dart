@@ -127,9 +127,26 @@ class Api {
   Future<void> prompt(String paneId, String text, List<String> files) => post('${pane(paneId)}/prompt', {'text': text, 'files': files});
   Future<void> keys(String paneId, List<String> keys) => post('${pane(paneId)}/keys', {'keys': keys});
   Future<void> cancel(String paneId) => post('${pane(paneId)}/cancel');
+  Future<LiveState> live(String paneId) async => LiveState.fromJson(await get('${pane(paneId)}/live') as Map<String, dynamic>);
+  Future<void> choose(String paneId, List<int> picks, String fingerprint) => post('${pane(paneId)}/choose', {'picks': picks, 'fingerprint': fingerprint});
 
   /// 在原终端里重启 agent 并接上原对话（换了 CC Switch 供应商后用）。
   Future<void> restartSession(String paneId, {bool force = false}) => post('${pane(paneId)}/restart', {'force': force});
+
+  /// 远程协助：告诉这个对话里的 AI 已连上客户机，并取回网页客户端的链接和无人值守密码。
+  /// 手机用网页客户端显示画面，所以不让电脑弹 RustDesk 窗口（launch: false）。
+  Future<RemoteAssistInfo> remoteAssist(String paneId, String target) async {
+    final r = await post('${pane(paneId)}/remote-assist', {'target': target, 'launch': false, 'viewer': true}) as Map<String, dynamic>;
+    final m = r['machine'] as Map<String, dynamic>;
+    final v = r['viewer'] as Map<String, dynamic>;
+    return RemoteAssistInfo(
+      name: m['name'] as String,
+      os: m['os'] as String,
+      rustdeskId: m['rustdeskId'] as String,
+      viewerUrl: v['url'] as String,
+      password: v['password'] as String,
+    );
+  }
 
   /// 服务器上发布的安卓 App 版本（没有发布过返回 null）。
   Future<Map<String, dynamic>?> androidApp() async {

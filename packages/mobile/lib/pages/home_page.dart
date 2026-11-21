@@ -18,6 +18,7 @@ import 'ccswitch_page.dart';
 import 'chatroom_page.dart';
 import 'deepseek_page.dart';
 import 'devices_page.dart';
+import 'remote_assist_page.dart';
 import 'files_page.dart';
 import 'settings_page.dart';
 
@@ -128,17 +129,6 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
     super.dispose();
   }
 
-  /// 点了左上角的状态汇总：当前列表按状态排（需处理、工作中、已完成在前）；在「归档」栏就先回到「未归属」。
-  void _sortByStatus() {
-    final app = AppScope.read(context);
-    if (_tabs.index == 0) {
-      app.projectSort = ProjectSort.status;
-    } else {
-      if (_tabs.index == 2) _tabs.animateTo(1);
-      app.unassignedSort = UnassignedSort.status;
-    }
-  }
-
   @override
   Widget build(BuildContext context) {
     final app = AppScope.of(context);
@@ -149,12 +139,6 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
     final hiddenCount = o == null ? 0 : [...o.projects.expand((p) => p.sessions), ...o.unassigned].where((s) => s.hidden).length;
     final unassigned = o?.unassigned.where(visible).toList() ?? [];
     final archivedCount = (o?.archived.length ?? 0) + (o?.projects.where((p) => p.archived).length ?? 0);
-    // 左上角状态汇总统计的会话：列表里看得到的 agent（归档的项目、终端、隐藏的不算）
-    final live = o == null
-        ? const <Session>[]
-        : [...o.projects.where((pr) => !pr.archived).expand((pr) => pr.sessions), ...o.unassigned]
-            .where((s) => s.kind != SessionKind.shell && visible(s))
-            .toList();
 
     return Scaffold(
       body: SafeArea(
@@ -167,14 +151,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
                 padding: const EdgeInsets.fromLTRB(12, 2, 6, 0),
                 child: Row(
                   children: [
-                    Expanded(
-                      child: _StatusSummary(
-                        sessions: live,
-                        connected: app.connected,
-                        herdrOnline: o?.herdrOnline,
-                        onTap: _sortByStatus,
-                      ),
-                    ),
+                    const Spacer(),
                     if (hiddenCount > 0)
                       IconButton(
                         tooltip: app.showHidden ? '不显示隐藏的会话' : '显示隐藏的会话（$hiddenCount）',
@@ -194,6 +171,11 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
                         icon: const AgentIcon(kind: SessionKind.harness, size: 22),
                         onPressed: () => DeepSeekPage.open(context),
                       ),
+                    IconButton(
+                      tooltip: '远程协助：输入客户编号，远程看画面并让智能体操作',
+                      icon: const Icon(Icons.desktop_windows_outlined, size: 20),
+                      onPressed: () => RemoteAssistPage.open(context),
+                    ),
                     IconButton(
                       tooltip: 'AI 聊天室：让几个 agent 一起讨论',
                       icon: const Icon(Icons.forum_outlined, size: 21),
@@ -278,90 +260,6 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
 
 /// 图标行左边：一个圆点表示和电脑连没连上（绿：正常，黄：连上了但 herdr 没在运行，红：连不上），
 /// 后面是多少个 agent 在工作 / 等你处理 / 已完成，是 0 的不显示。颜色和列表里会话图标上的状态点一致。点了按状态排序。
-class _StatusSummary extends StatelessWidget {
-  final List<Session> sessions;
-  final bool connected;
-
-  /// null：还没拿到总览。
-  final bool? herdrOnline;
-  final VoidCallback onTap;
-  const _StatusSummary({required this.sessions, required this.connected, required this.herdrOnline, required this.onTap});
-
-  @override
-  Widget build(BuildContext context) {
-    final p = Palette.of(context);
-    final items = [
-      for (final (status, icon, color) in [
-        (SessionStatus.working, Icons.autorenew_rounded, p.working),
-        (SessionStatus.blocked, Icons.priority_high_rounded, p.blocked),
-        (SessionStatus.done, Icons.check_rounded, p.done),
-      ])
-        (count: sessions.where((s) => s.status == status).length, label: statusLabel[status]!, icon: icon, color: color),
-    ].where((e) => e.count > 0).toList();
-    final dot = !connected
-        ? p.blocked
-        : switch (herdrOnline) {
-            null => p.mutedFg,
-            false => p.working,
-            true => p.done,
-          };
-    final muted = TextStyle(fontSize: 13, color: p.mutedFg);
-    final Widget content;
-    final String tip;
-    if (!connected) {
-      content = Text('未连接', style: muted);
-      tip = '连不上电脑';
-    } else if (herdrOnline == null) {
-      content = const SizedBox.shrink();
-      tip = '正在加载';
-    } else if (items.isEmpty) {
-      content = Text('都空闲', style: muted);
-      tip = '没有 agent 在工作、等你处理或刚完成';
-    } else {
-      content = Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          for (final (i, e) in items.indexed) ...[
-            if (i > 0) const SizedBox(width: 10),
-            Icon(e.icon, size: 15, color: e.color),
-            const SizedBox(width: 2),
-            Text(
-              '${e.count}',
-              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: e.color, fontFeatures: const [FontFeature.tabularFigures()]),
-            ),
-          ],
-        ],
-      );
-      tip = '${items.map((e) => '${e.count} 个${e.label}').join('，')}。点一下按状态排序';
-    }
-    return Align(
-      alignment: Alignment.centerLeft,
-      child: Tooltip(
-        message: tip,
-        child: InkWell(
-          onTap: items.isEmpty ? null : onTap,
-          borderRadius: BorderRadius.circular(8),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
-            // 图标最多 5 个时左边只剩一百三十几宽，计数多到放不下就整体缩小，不换行也不溢出
-            child: FittedBox(
-              fit: BoxFit.scaleDown,
-              child: Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Container(width: 8, height: 8, decoration: BoxDecoration(color: dot, shape: BoxShape.circle)),
-                  const SizedBox(width: 8),
-                  content,
-                ],
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
-  }
-}
-
 class _TabLabel extends StatelessWidget {
   final String text;
   final int count;

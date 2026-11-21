@@ -212,8 +212,83 @@ sealed class TranscriptEntry {
   static TranscriptEntry fromJson(Map<String, dynamic> j) => switch (j['kind']) {
     'user' => UserEntry(j['id'], j['time'], j['text'] ?? '', [for (final i in (j['images'] as List? ?? [])) i as String]),
     'assistant' => AssistantEntry(j['id'], j['time'], j['text'] ?? ''),
-    _ => ToolEntry(j['id'], j['time'], j['name'] ?? '', j['summary'] ?? ''),
+    _ => ToolEntry(j['id'], j['time'], j['name'] ?? '', j['summary'] ?? '', ToolResult.maybe(j['result'])),
   };
+}
+
+/// 按 id 合并：已有的原地替换（工具结果稍后才到），新的追加。
+List<TranscriptEntry> mergeEntries(List<TranscriptEntry> old, List<TranscriptEntry> incoming) {
+  final out = [...old];
+  final at = {for (var i = 0; i < out.length; i++) out[i].id: i};
+  for (final e in incoming) {
+    final i = at[e.id];
+    if (i == null) {
+      at[e.id] = out.length;
+      out.add(e);
+    } else {
+      out[i] = e;
+    }
+  }
+  return out;
+}
+
+/// 工具的输出（可选字段，旧服务端没有）。
+class ToolResult {
+  final String text;
+  final bool isError;
+  final List<String> images;
+  const ToolResult(this.text, this.isError, this.images);
+
+  static ToolResult? maybe(dynamic j) => j is Map
+      ? ToolResult('${j['text'] ?? ''}', j['isError'] == true, [for (final i in (j['images'] as List? ?? [])) '$i'])
+      : null;
+}
+
+class PromptOption {
+  final int index;
+  final int? number;
+  final String label;
+  final String? description;
+  final bool checked;
+  final String kind; // option | other | submit
+  PromptOption.fromJson(Map<String, dynamic> j)
+    : index = (j['index'] as num).toInt(),
+      number = (j['number'] as num?)?.toInt(),
+      label = '${j['label'] ?? ''}',
+      description = j['description'] as String?,
+      checked = j['checked'] == true,
+      kind = '${j['kind'] ?? 'option'}';
+}
+
+/// 终端里弹出的选择提示（权限确认、选择题、审批）。
+class ScreenPrompt {
+  final String title;
+  final List<String> detail;
+  final List<({String label, bool done})> tabs;
+  final List<PromptOption> options;
+  final bool multi;
+  final String fingerprint;
+  ScreenPrompt.fromJson(Map<String, dynamic> j)
+    : title = '${j['title'] ?? ''}',
+      detail = [for (final l in (j['detail'] as List? ?? [])) '$l'],
+      tabs = [for (final t in (j['tabs'] as List? ?? [])) (label: '${t['label']}', done: t['done'] == true)],
+      options = [for (final o in (j['options'] as List? ?? [])) PromptOption.fromJson(o as Map<String, dynamic>)],
+      multi = j['multi'] == true,
+      fingerprint = '${j['fingerprint'] ?? ''}';
+}
+
+class LiveState {
+  final String? activity; // 例如「Clauding… 12s · ↓ 300 tokens」
+  final ScreenPrompt? prompt;
+  const LiveState(this.activity, this.prompt);
+  static const empty = LiveState(null, null);
+  factory LiveState.fromJson(Map<String, dynamic> j) {
+    final a = j['activity'];
+    return LiveState(
+      a is Map ? '${a['label']}  ${a['detail'] ?? ''}'.trim() : null,
+      j['prompt'] is Map ? ScreenPrompt.fromJson(j['prompt'] as Map<String, dynamic>) : null,
+    );
+  }
 }
 
 class UserEntry extends TranscriptEntry {
@@ -230,5 +305,17 @@ class AssistantEntry extends TranscriptEntry {
 class ToolEntry extends TranscriptEntry {
   final String name;
   final String summary;
-  ToolEntry(super.id, super.time, this.name, this.summary);
+  final ToolResult? result;
+  ToolEntry(super.id, super.time, this.name, this.summary, [this.result]);
+}
+
+
+/// 远程协助连上的客户机，以及网页客户端的入口（密码只在内存里，用来自动登录远程画面）。
+class RemoteAssistInfo {
+  final String name;
+  final String os;
+  final String rustdeskId;
+  final String viewerUrl;
+  final String password;
+  const RemoteAssistInfo({required this.name, required this.os, required this.rustdeskId, required this.viewerUrl, required this.password});
 }

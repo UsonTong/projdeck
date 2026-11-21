@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -8,6 +10,7 @@ import '../api/client.dart';
 import '../api/models.dart';
 import '../native.dart';
 import '../widgets/attach.dart';
+import '../widgets/chat_extras.dart';
 import '../widgets/image_viewer.dart';
 import '../widgets/harness_chat.dart';
 import '../sort.dart';
@@ -257,7 +260,7 @@ class _SessionPageState extends State<SessionPage> {
                           if (!ghosttyWeb && s.supportsKeys) KeyBar(term: _term, paneId: s.paneId),
                         ],
                       )
-                    : _ChatView(
+                    : ChatView(
                         key: const ValueKey('chat'),
                         session: s,
                         projectId: project?.id,
@@ -305,16 +308,16 @@ class _RestoreError extends StatelessWidget {
 // 对话
 // ---------------------------------------------------------------------------
 
-class _ChatView extends StatefulWidget {
+class ChatView extends StatefulWidget {
   final Session session;
 
   /// 所在的项目：对话里的图片只能显示项目内的。
   final String? projectId;
   final VoidCallback? onTerminal;
-  const _ChatView({super.key, required this.session, required this.projectId, required this.onTerminal});
+  const ChatView({super.key, required this.session, required this.projectId, required this.onTerminal});
 
   @override
-  State<_ChatView> createState() => _ChatViewState();
+  State<ChatView> createState() => _ChatViewState();
 }
 
 /// 输入框里待发送的附件：选好就开始上传，发送时附上电脑上的路径。
@@ -325,7 +328,7 @@ class _Attachment {
   _Attachment(this.file);
 }
 
-class _ChatViewState extends State<_ChatView> {
+class _ChatViewState extends State<ChatView> {
   final _input = TextEditingController();
   late final AppState _app;
   bool _sending = false;
@@ -364,10 +367,55 @@ class _ChatViewState extends State<_ChatView> {
     _app.watch(widget.session.paneId);
     // 先显示其他设备（或上次）留下的草稿
     _input.text = _app.drafts[widget.session.paneId] ?? '';
+    _poll = Timer.periodic(const Duration(milliseconds: 1500), (_) => _refreshLive());
+  }
+
+  // 终端类智能体工作中或等待处理时：轮询正在做什么、需要选择什么（串行，不堆积）
+  Timer? _poll;
+  LiveState _live = LiveState.empty;
+  bool _liveBusy = false;
+
+  bool get _terminalAgent => const {SessionKind.claude, SessionKind.codex, SessionKind.pi, SessionKind.agy}.contains(widget.session.kind) && !widget.session.isExternal;
+  bool get _liveActive => _terminalAgent && (widget.session.status == SessionStatus.working || widget.session.status == SessionStatus.blocked);
+
+  Future<void> _refreshLive() async {
+    if (!_liveActive) {
+      if (_live != LiveState.empty && mounted) setState(() => _live = LiveState.empty);
+      return;
+    }
+    if (_liveBusy) return;
+    _liveBusy = true;
+    try {
+      final next = await _app.api.live(widget.session.paneId);
+      if (mounted && _liveActive) setState(() => _live = next);
+    } catch (_) {
+      // 读不到就保持上一次的状态
+    } finally {
+      _liveBusy = false;
+    }
+  }
+
+  Future<void> _answer(List<int> picks, String fingerprint) async {
+    try {
+      await _app.api.choose(widget.session.paneId, picks, fingerprint);
+    } catch (e) {
+      if (mounted) toast(context, e.toString());
+    }
+    await _refreshLive();
+  }
+
+  Future<void> _cancelPrompt() async {
+    try {
+      await _app.api.keys(widget.session.paneId, ['esc']);
+    } catch (e) {
+      if (mounted) toast(context, e.toString());
+    }
+    await _refreshLive();
   }
 
   @override
   void dispose() {
+    _poll?.cancel();
     _focus.dispose();
     _app.unwatch(widget.session.paneId);
     _input.dispose();
@@ -376,6 +424,8 @@ class _ChatViewState extends State<_ChatView> {
 
   bool get _uploading => _attachments.any((a) => a.uploaded == null && a.error == null);
   bool get _generating => (widget.session.isHarness || widget.session.isAgyDesktop) && widget.session.status == SessionStatus.working;
+  // 终端类智能体工作中：发送键照旧（可以排队发消息），旁边另加「停止」（相当于按 Esc）
+  bool get _canStopTerminal => _terminalAgent && widget.session.status == SessionStatus.working;
 
   Future<void> _cancel() async {
     if (_cancelling) return;
@@ -447,7 +497,20 @@ class _ChatViewState extends State<_ChatView> {
               style: TextStyle(fontSize: 12, color: p.mutedFg),
             ),
           ),
-        if (widget.session.status == SessionStatus.blocked && widget.onTerminal != null)
+        if (_liveActive && _live.prompt != null)
+          Flexible(
+            flex: 0,
+            child: SingleChildScrollView(
+              child: PromptCard(
+                prompt: _live.prompt!,
+                onAnswer: (picks) => _answer(picks, _live.prompt!.fingerprint),
+                onCancel: _cancelPrompt,
+              ),
+            ),
+          )
+        else if (_liveActive && _live.activity != null && widget.session.status == SessionStatus.working)
+          ActivityLine(text: _live.activity!),
+        if (widget.session.status == SessionStatus.blocked && widget.onTerminal != null && !(_terminalAgent && _live.prompt != null))
           Material(
             color: p.blocked.withValues(alpha: 0.12),
             child: InkWell(
@@ -532,6 +595,18 @@ class _ChatViewState extends State<_ChatView> {
                     ),
                   ),
                   const SizedBox(width: 6),
+                  if (_canStopTerminal)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 4),
+                      child: IconButton.outlined(
+                        key: const Key('stop-button'),
+                        tooltip: '停止',
+                        onPressed: _cancelling ? null : _cancel,
+                        icon: _cancelling
+                            ? const SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2))
+                            : const Icon(Icons.stop_rounded),
+                      ),
+                    ),
                   IconButton.filled(
                     tooltip: _generating ? '停止生成' : '发送',
                     onPressed: _generating
@@ -720,34 +795,11 @@ class _Bubble extends StatelessWidget {
           ),
         );
       case ToolEntry():
-        return Padding(
-          padding: const EdgeInsets.symmetric(vertical: 3),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Padding(
-                padding: const EdgeInsets.only(top: 2),
-                child: Icon(Icons.build_outlined, size: 14, color: p.mutedFg),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Text.rich(
-                  TextSpan(
-                    children: [
-                      TextSpan(
-                        text: e.name,
-                        style: TextStyle(color: p.fg.withValues(alpha: 0.8), fontWeight: FontWeight.w500),
-                      ),
-                      if (e.summary.isNotEmpty) TextSpan(text: '  ${e.summary}'),
-                    ],
-                  ),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                  style: TextStyle(fontSize: 12.5, color: p.mutedFg, fontFamily: mono),
-                ),
-              ),
-            ],
-          ),
+        final app = AppScope.read(context);
+        return ToolRow(
+          entry: e,
+          // 图片要带登录 Cookie
+          imageFor: (path) => NetworkImage(app.conn.url(path).toString(), headers: app.conn.headers),
         );
     }
   }
