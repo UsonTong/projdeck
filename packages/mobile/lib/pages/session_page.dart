@@ -898,7 +898,7 @@ String? _clock(String? iso) {
   return t == null ? null : '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
 }
 
-/// 助手的一轮：左边智能体图标，右边「名字 时间」，下面是工具调用卡片和聊天气泡（与网页版一致）。
+/// 助手的一轮：每一段聊天文字各带一个智能体头像（圈在气泡里）；工具调用不带头像，圈进缩进对齐的卡片里。
 class _AgentTurn extends StatelessWidget {
   final List<TranscriptEntry> run;
   final SessionKind kind;
@@ -908,11 +908,22 @@ class _AgentTurn extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = Palette.of(context);
     final app = AppScope.read(context);
-    final children = <Widget>[];
+    final rows = <Widget>[];
     var tools = <ToolEntry>[];
     void flush() {
       if (tools.isEmpty) return;
-      children.add(_ToolCard(tools: tools, imageFor: (path) => NetworkImage(app.conn.url(path).toString(), headers: app.conn.headers)));
+      rows.add(
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: 3),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const SizedBox(width: 36), // 和头像对齐，但不显示头像
+              Expanded(child: _ToolCard(tools: tools, imageFor: (path) => NetworkImage(app.conn.url(path).toString(), headers: app.conn.headers))),
+            ],
+          ),
+        ),
+      );
       tools = [];
     }
 
@@ -921,38 +932,32 @@ class _AgentTurn extends StatelessWidget {
         tools.add(e);
       } else if (e is AssistantEntry) {
         flush();
-        children.add(_AssistantBubble(text: e.text));
-      }
-    }
-    flush();
-    final time = _clock(run.first.time);
-    return Padding(
-      padding: const EdgeInsets.only(top: 8, bottom: 8),
-      child: Row(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          AgentIcon(key: const Key('assistant-avatar'), kind: kind, size: 28),
-          const SizedBox(width: 8),
-          Expanded(
-            child: Column(
+        final time = _clock(e.time);
+        rows.add(
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Row(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 4, top: 2),
-                  child: Row(
+                AgentIcon(key: const Key('assistant-avatar'), kind: kind, size: 28),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(kindLabel[kind] ?? '', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-                      if (time != null) ...[const SizedBox(width: 8), Text(time, style: TextStyle(fontSize: 11, color: p.mutedFg))],
+                      _AssistantBubble(text: e.text),
+                      if (time != null) Padding(padding: const EdgeInsets.only(left: 4), child: Text(time, style: TextStyle(fontSize: 11, color: p.mutedFg))),
                     ],
                   ),
                 ),
-                ...children,
               ],
             ),
           ),
-        ],
-      ),
-    );
+        );
+      }
+    }
+    flush();
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: rows);
   }
 }
 
@@ -968,7 +973,6 @@ class _ToolCard extends StatelessWidget {
     return Container(
       key: const Key('tool-card'),
       width: double.infinity,
-      margin: const EdgeInsets.only(bottom: 6),
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
       decoration: BoxDecoration(
         color: p.muted.withValues(alpha: 0.35),
@@ -990,7 +994,7 @@ class _AssistantBubble extends StatelessWidget {
     final p = Palette.of(context);
     return Container(
       key: const Key('assistant-bubble'),
-      margin: const EdgeInsets.only(bottom: 6),
+      margin: const EdgeInsets.only(bottom: 2),
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       decoration: BoxDecoration(
         color: p.card,
