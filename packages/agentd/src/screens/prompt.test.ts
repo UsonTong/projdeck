@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
-import { parseActivity, parsePrompt, planChoice, stripAnsi } from "./prompt.ts";
+import { dialogText, looksLikeMenu, parseActivity, parsePrompt, planChoice, stripAnsi } from "./prompt.ts";
 
 const fx = (name: string): string => readFileSync(new URL(`./fixtures/${name}.txt`, import.meta.url), "utf8");
 
@@ -185,4 +185,31 @@ test("不支持的：自己输入文字的选项、没有选任何项", () => {
   assert.equal(planChoice(p, [3]), null);
   assert.equal(planChoice(p, []), null);
   assert.equal(planChoice(p, [99]), null);
+});
+
+test("真实画面：/model 弹出的模型菜单能解析成单选，光标在当前模型上", () => {
+  const p = parsePrompt(fx("model_menu"))!;
+  assert.ok(p, "应识别为选择提示");
+  assert.equal(p.multi, false);
+  assert.equal(p.options.length, 5);
+  assert.equal(p.cursor, 3);
+  assert.match(p.options[3]!.label, /claude-sonnet-5-5/);
+  assert.ok(looksLikeMenu(fx("model_menu")));
+  assert.deepEqual(planChoice(p, [0]), ["up", "up", "up", "enter"]);
+});
+
+test("looksLikeMenu：普通输入界面不是菜单；有「Esc to cancel」的才是", () => {
+  assert.equal(looksLikeMenu(fx("working")), false);
+  assert.equal(looksLikeMenu("● 你好\n\n❯ \n  ⏵⏵ bypass permissions on"), false);
+  assert.equal(looksLikeMenu("Search sessions…\n  a\n  b\n\nType to search · Esc to cancel"), true);
+});
+
+test("真实画面：/cost 的信息面板——不是选项菜单，但能取出面板文字，对话页直接显示", () => {
+  const screen = fx("cost_dialog");
+  assert.equal(parsePrompt(screen), null);
+  assert.ok(looksLikeMenu(screen));
+  const t = dialogText(screen);
+  assert.match(t, /^Session\n/);
+  assert.match(t, /Total cost:/);
+  assert.match(t, /Esc to cancel$/);
 });

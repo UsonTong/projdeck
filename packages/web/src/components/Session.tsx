@@ -21,6 +21,7 @@ import { Composer } from "./Composer.tsx";
 import { RemoteScreen } from "./RemoteScreen.tsx";
 import { useScreen } from "@/lib/remoteScreen.ts";
 import { cn } from "@/lib/utils";
+import { stopProbe } from "@/lib/liveProbe.ts";
 import { FileBrowser } from "./FileBrowser.tsx";
 import type { TerminalHandle } from "./GhosttyTerminal.tsx";
 import { KeyBar } from "./KeyBar.tsx";
@@ -367,7 +368,7 @@ function BubblesView(props: {
   const pane = usePane(props.paneId);
   // 工作中或等待处理时才轮询：正在做什么、需要选择什么
   const active = TERMINAL_AGENTS.includes(props.agent) && (props.status === "working" || props.status === "blocked");
-  const live = useLiveState(props.paneId, active);
+  const live = useLiveState(props.paneId, active, TERMINAL_AGENTS.includes(props.agent));
   return (
     <>
       <Bubbles
@@ -382,6 +383,9 @@ function BubblesView(props: {
         onLiveRefresh={() => void live.refresh()}
       />
       {/* 解析不出选项时的兜底：还是得去终端处理 */}
+      {live.needsTerminal && !live.prompt && live.screenText && (
+        <TerminalPanel paneId={props.paneId} text={live.screenText} hasTerminal={props.hasTerminal} onTerminal={props.onTerminal} onClosed={() => void live.refresh()} />
+      )}
       {props.hasTerminal && props.status === "blocked" && !live.prompt && (
         <button
           className="flex shrink-0 items-center gap-2 border-t border-destructive/40 bg-destructive/10 px-3 py-2 text-left text-sm text-destructive"
@@ -392,5 +396,37 @@ function BubblesView(props: {
         </button>
       )}
     </>
+  );
+}
+
+/** 终端里打开了一个信息面板（/cost、/status…）：直接显示文字，点「关闭」相当于按 Esc。 */
+function TerminalPanel(props: { paneId: string; text: string; hasTerminal: boolean; onTerminal: () => void; onClosed: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const close = async () => {
+    setBusy(true);
+    try {
+      await api.keys(props.paneId, ["esc"]);
+      stopProbe(props.paneId);
+      props.onClosed();
+    } catch (err) {
+      fail(err);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <div role="group" aria-label="终端里的面板" className="flex shrink-0 flex-col gap-2 border-t bg-muted/30 px-3 py-2">
+      <pre className="max-h-48 overflow-auto font-mono text-xs leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">{props.text}</pre>
+      <div className="flex items-center justify-end gap-2">
+        {props.hasTerminal && (
+          <Button size="sm" variant="ghost" onClick={props.onTerminal}>
+            去终端
+          </Button>
+        )}
+        <Button size="sm" variant="outline" disabled={busy} onClick={() => void close()}>
+          关闭面板
+        </Button>
+      </div>
+    </div>
   );
 }

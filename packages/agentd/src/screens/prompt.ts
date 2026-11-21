@@ -182,6 +182,27 @@ function parseTabs(line: string): ScreenPrompt["tabs"] {
 }
 
 /** 「正在做什么」的状态行：Claude 的 "· Clauding… (11s · ↓ 396 tokens)"、Codex 的 "• Working (12s • esc to interrupt)" 等。 */
+/** 屏幕底部是不是开着一个交互菜单（底部有「Esc to cancel」「Enter to select」之类的操作提示）。 */
+export function looksLikeMenu(screen: string): boolean {
+  const tail = stripAnsi(screen).split("\n").map((l) => l.trim()).filter(Boolean).slice(-6);
+  return tail.some((l) => /\b(esc|escape) to (cancel|close|exit|go back)\b/i.test(l) || /\benter to (select|confirm|set|apply)\b/i.test(l) || /↑\/↓ to (navigate|select)/i.test(l));
+}
+
+/** 终端底部那个面板（/cost、/status 之类的信息面板）的文字：最后一条横线之后的内容，去掉公共缩进。 */
+export function dialogText(screen: string): string {
+  const lines = stripAnsi(screen).split("\n").map((l) => l.replace(/\s+$/, ""));
+  let start = 0;
+  lines.forEach((l, i) => {
+    if (/^[\s─━═▔▁_-]{10,}$/.test(l) && l.trim()) start = i + 1;
+  });
+  const body = lines.slice(start);
+  while (body.length && !body[0]!.trim()) body.shift();
+  while (body.length && !body.at(-1)!.trim()) body.pop();
+  const indent = Math.min(...body.filter((l) => l.trim()).map((l) => l.length - l.trimStart().length), Infinity);
+  const text = body.map((l) => (Number.isFinite(indent) ? l.slice(indent) : l)).join("\n");
+  return text.length > 3000 ? `${text.slice(0, 3000)}\n…` : text;
+}
+
 export function parseActivity(screen: string): Activity | null {
   const lines = stripAnsi(screen)
     .split("\n")

@@ -580,7 +580,8 @@ export async function buildServer(config: Config, service: ProjdeckService, herd
   });
 
   // 对话视图的实时状态：正在做什么、需要选择什么
-  app.get<PaneParams>("/api/sessions/:paneId/live", async (req) => service.liveState(req.params.paneId));
+  app.get<PaneParams>("/api/sessions/:paneId/commands", async (req) => ({ commands: await service.slashCommands(req.params.paneId) }));
+  app.get<PaneParams & { Querystring: { probe?: string } }>("/api/sessions/:paneId/live", async (req) => service.liveState(req.params.paneId, req.query.probe === "1"));
 
   // 在对话视图里回答终端里的选择提示（权限确认、选择题）
   app.post<PaneParams & { Body: { picks?: number[]; fingerprint?: string } }>("/api/sessions/:paneId/choose", async (req) => {

@@ -3,6 +3,7 @@ import type {
   ArchivedSession,
   CcSwitchStatus,
   LiveState,
+  SlashCommand,
   CcUsage,
   CcUsageRange,
   AgentKeySummary,
@@ -59,7 +60,9 @@ export const api = {
   recheckAgyDesktop: () => request<AgyDesktopStatus>("POST", "/api/agy-desktop/recheck"),
   cancel: (paneId: string) => request("POST", `${pane(paneId)}/cancel`),
   /** 对话视图的实时状态：正在做什么、是否有需要选择的提示。 */
-  live: (paneId: string) => request<LiveState>("GET", `${pane(paneId)}/live`),
+  live: (paneId: string, probe = false) => request<LiveState>("GET", `${pane(paneId)}/live${probe ? "?probe=1" : ""}`),
+  /** 输入框里敲 / 时的命令列表。 */
+  commands: (paneId: string) => request<{ commands: SlashCommand[] }>("GET", `${pane(paneId)}/commands`),
   /** 回答终端里的选择提示；fingerprint 来自 live() 返回的 prompt，提示变了服务端会拒绝（409）。 */
   choose: (paneId: string, picks: number[], fingerprint: string) => request("POST", `${pane(paneId)}/choose`, { picks, fingerprint }),
   /** 在原终端里重启 agent 并接上原对话（换了 CC Switch 供应商后用）。 */

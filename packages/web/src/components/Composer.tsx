@@ -13,6 +13,9 @@ import { cn } from "@/lib/utils";
 import { api } from "../api.ts";
 import { useLive } from "../live.ts";
 import { RemoteAssistButton, canRemoteAssist } from "./RemoteAssistButton.tsx";
+import { SlashMenu, supportsSlash, useSlashCommands } from "./SlashMenu.tsx";
+import { filterCommands, slashQuery } from "@/lib/slash.ts";
+import { isSlashCommand, startProbe } from "@/lib/liveProbe.ts";
 
 interface Attachment {
   id: number;
@@ -71,6 +74,23 @@ export function Composer(props: {
   }, [sent]);
   const [dragging, setDragging] = useState(false);
   const fileInput = useRef<HTMLInputElement>(null);
+  const textarea = useRef<HTMLTextAreaElement>(null);
+
+  // 斜杠命令列表：只在敲「/xxx」（还没敲空格）时弹出
+  const slashList = useSlashCommands(paneId, supportsSlash(kind));
+  const query = supportsSlash(kind) ? slashQuery(text) : null;
+  const [slashIndex, setSlashIndex] = useState(0);
+  const [slashClosed, setSlashClosed] = useState(false);
+  const slashItems = query !== null && !slashClosed ? filterCommands(slashList, query) : [];
+  const menuOpen = slashItems.length > 0;
+  useEffect(() => {
+    setSlashIndex(0);
+    setSlashClosed(false);
+  }, [query]);
+  const pickSlash = (name: string) => {
+    setText(`/${name} `);
+    textarea.current?.focus();
+  };
 
   useEffect(() => {
     if (text) localStorage.setItem(draftKey(paneId), text);
@@ -131,7 +151,10 @@ export function Composer(props: {
     if (!canSend) return;
     setSending(true);
     try {
+      const slash = supportsSlash(kind) && isSlashCommand(text);
       await api.prompt(paneId, text, ready.map((a) => a.path!));
+      // 斜杠命令可能弹出菜单（/model、/resume…），接下来一小段时间主动读终端画面把它显示出来
+      if (slash) startProbe(paneId);
       live.clearDraft(paneId);
       setTextState("");
       attachments.forEach((a) => a.preview && URL.revokeObjectURL(a.preview));
@@ -146,7 +169,12 @@ export function Composer(props: {
   };
 
   return (
-    <div className="border-t bg-background px-2 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] md:px-4 md:pb-4">
+    <div className="relative border-t bg-background px-2 pt-2 pb-[calc(0.5rem+env(safe-area-inset-bottom))] md:px-4 md:pb-4">
+      {menuOpen && (
+        <div className={cn("absolute inset-x-2 bottom-full md:inset-x-4", props.centered && "mx-auto max-w-3xl")}>
+          <SlashMenu items={slashItems} index={slashIndex} onPick={(c) => pickSlash(c.name)} onHover={setSlashIndex} />
+        </div>
+      )}
       <InputGroup
         className={cn("bg-card transition-colors", props.centered && "mx-auto max-w-3xl", dragging && "border-primary bg-accent")}
         onDragOver={(e) => {
@@ -164,6 +192,7 @@ export function Composer(props: {
           </InputGroupAddon>
         )}
         <InputGroupTextarea
+          ref={textarea}
           value={text}
           placeholder={kind === "shell" ? "输入命令" : kind === "harness" ? "输入消息" : dragging ? "松开以上传" : "输入消息，可粘贴或拖入图片和文件"}
           onChange={(e) => setText(e.target.value)}
@@ -171,6 +200,23 @@ export function Composer(props: {
           onBlur={() => setFocused(false)}
           onPaste={onPaste}
           onKeyDown={(e) => {
+            if (menuOpen && !e.nativeEvent.isComposing) {
+              if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+                e.preventDefault();
+                setSlashIndex((i) => (i + (e.key === "ArrowDown" ? 1 : slashItems.length - 1)) % slashItems.length);
+                return;
+              }
+              if ((e.key === "Tab" || (e.key === "Enter" && !e.metaKey && !e.ctrlKey)) && slashItems[slashIndex]) {
+                e.preventDefault();
+                pickSlash(slashItems[slashIndex]!.name);
+                return;
+              }
+              if (e.key === "Escape") {
+                e.preventDefault();
+                setSlashClosed(true);
+                return;
+              }
+            }
             // 电脑上 Ctrl/⌘+Enter 发送；手机上回车只换行，用发送按钮提交
             if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) {
               e.preventDefault();

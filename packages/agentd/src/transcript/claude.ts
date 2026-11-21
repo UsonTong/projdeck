@@ -50,6 +50,8 @@ export interface ClaudeParseContext {
   calls: Map<string, ToolEntry>;
   /** 把工具结果里的图片存起来并返回访问地址；返回 null 表示丢弃（太大等）。不提供则不处理图片。 */
   storeImage?: (id: string, mime: string, base64: string) => string | null;
+  /** 最近一条斜杠命令（如 /cost），它的文字输出到来时用作条目名称。 */
+  lastCommand?: string;
 }
 
 const RESULT_TEXT_MAX = 3000;
@@ -63,6 +65,10 @@ function resultText(content: string | ContentBlock[] | undefined): string {
 }
 
 const IMAGE_SOURCE = /^\[Image: source: (.+)\]$/;
+const COMMAND_RECORD = /^<command-name>\s*(\/?[^<\s]+)\s*<\/command-name>/;
+const COMMAND_ARGS = /<command-args>([\s\S]*?)<\/command-args>/;
+const COMMAND_OUTPUT = /^<local-command-(stdout|stderr)>([\s\S]*?)<\/local-command-\1>$/;
+const OUTPUT_MAX = 3000;
 
 /** 把 Claude Code 的 jsonl 记录转成聊天气泡。 */
 export function parseClaudeRecords(records: unknown[], ctx: ClaudeParseContext = { calls: new Map() }): TranscriptEntry[] {
@@ -106,6 +112,31 @@ export function parseClaudeRecords(records: unknown[], ctx: ClaudeParseContext =
         // 粘贴图片时，Claude Code 会追加一条 meta 消息记录原图路径
         const m = IMAGE_SOURCE.exec(text);
         if (m && lastUser) lastUser.images.push(m[1]!);
+        continue;
+      }
+      // 斜杠命令：用户消息显示成「/命令 参数」，命令的文字输出显示成一条可展开的工具条目（不新增条目类型，旧版 App 照常显示）
+      const cmd = COMMAND_RECORD.exec(text);
+      if (cmd) {
+        const args = (COMMAND_ARGS.exec(text)?.[1] ?? "").trim();
+        const name = cmd[1]!.startsWith("/") ? cmd[1]! : `/${cmd[1]}`;
+        ctx.lastCommand = name;
+        lastUser = { kind: "user", id: r.uuid, text: args ? `${name} ${args}` : name, images: [], time };
+        entries.push(lastUser);
+        continue;
+      }
+      const out = COMMAND_OUTPUT.exec(text);
+      if (out) {
+        const body = out[2]!.trim();
+        if (!body) continue;
+        const shown = body.length > OUTPUT_MAX ? `${body.slice(0, OUTPUT_MAX)}\n…（共 ${body.length} 字符，已截断）` : body;
+        entries.push({
+          kind: "tool",
+          id: r.uuid,
+          name: ctx.lastCommand ?? "命令输出",
+          summary: (body.split("\n").find((l) => l.trim()) ?? "").slice(0, 120),
+          result: { text: shown, ...(out[1] === "stderr" ? { isError: true } : {}) },
+          time,
+        });
         continue;
       }
       lastUser = { kind: "user", id: r.uuid, text: text.replace(/\[Image #\d+\]\s*/g, ""), images: [], time };

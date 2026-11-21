@@ -155,9 +155,20 @@ export interface Activity {
   detail: string;
 }
 
+/** 输入框里敲 `/` 时的命令列表项（name 不含开头的 `/`）。 */
+export interface SlashCommand {
+  name: string;
+  description: string;
+  source: "内置" | "自定义" | "项目" | "技能" | "插件";
+}
+
 export interface LiveState {
   activity: Activity | null;
   prompt: ScreenPrompt | null;
+  /** 终端里开着一个解析不了的菜单（如需要打字搜索的 /resume）：只能去终端里操作。仅在 probe 查询时才有。 */
+  needsTerminal?: boolean;
+  /** needsTerminal 时，终端里那个面板的文字（如 /cost 的用量表），对话页直接显示。 */
+  screenText?: string;
 }
 
 export interface TranscriptPage {

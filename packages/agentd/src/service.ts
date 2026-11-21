@@ -24,7 +24,8 @@ import { attribute, isWithin } from "./projects/attribution.ts";
 import { defaultArgs, type ProjectStore } from "./projects/store.ts";
 import { findClaudeTranscript, parseClaudeRecords, type ClaudeParseContext } from "./transcript/claude.ts";
 import { MediaStore, collapseById } from "./media.ts";
-import { fingerprintOf, parseActivity, parsePrompt, planChoice } from "./screens/prompt.ts";
+import { listSlashCommands, type SlashCommand } from "./commands.ts";
+import { dialogText, fingerprintOf, looksLikeMenu, parseActivity, parsePrompt, planChoice } from "./screens/prompt.ts";
 import { listCodexRollouts, matchCodexRollouts, parseCodexRecords, type CodexRollout } from "./transcript/codex.ts";
 import { findPiSession, parsePiRecords, piSessionId } from "./transcript/pi.ts";
 import { findAgyTranscript, parseAgyRecords } from "./transcript/agy.ts";
@@ -687,13 +688,21 @@ export class ProjdeckService {
    * 只有跑在终端里的 agent 才有；Harness / Antigravity 桌面版有自己的通道。
    * 选择提示只在状态是「等待处理」时才解析，减少把普通编号列表误当成提示的机会。
    */
-  async liveState(paneId: string): Promise<LiveState> {
+  /** 输入框里敲 `/` 时的命令列表。 */
+  async slashCommands(paneId: string): Promise<SlashCommand[]> {
+    const { session } = await this.lookup(paneId);
+    return listSlashCommands(session.kind, session.cwd);
+  }
+
+  async liveState(paneId: string, probe = false): Promise<LiveState> {
     const { session } = await this.lookup(paneId);
     if (session.kind === "shell" || session.kind === "harness" || session.kind === "agyDesktop") return { activity: null, prompt: null };
     const screen = await this.herdr.readPane(paneId, 60);
     const activity = session.status === "working" ? parseActivity(screen) : null;
-    const parsed = session.status === "blocked" ? parsePrompt(screen) : null;
-    return { activity, prompt: parsed ? { ...parsed, fingerprint: fingerprintOf(parsed) } : null };
+    // probe：刚发过斜杠命令（/model、/resume…）时，菜单弹出来了但会话状态不是「等待」，所以不看状态直接解析画面
+    const parsed = session.status === "blocked" || probe ? parsePrompt(screen) : null;
+    const prompt = parsed ? { ...parsed, fingerprint: fingerprintOf(parsed) } : null;
+    return { activity, prompt, ...(probe && !prompt && looksLikeMenu(screen) ? { needsTerminal: true, screenText: dialogText(screen) } : {}) };
   }
 
   /**

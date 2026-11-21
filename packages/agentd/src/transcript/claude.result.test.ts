@@ -78,3 +78,32 @@ test("过滤 Claude 夹在结果里的 [Image: source: …] 内部备注", () =>
   const out = parseClaudeRecords([assistant("a1", [call("t1")]), user("u1", [result("t1", "截图 1280x720\n[Image: source: /home/xiaji/.claude/x.png]")])]);
   assert.equal(out[1]!.kind === "tool" && out[1]!.result?.text, "截图 1280x720");
 });
+
+test("斜杠命令：用户消息变成「/命令 参数」，文字输出变成可展开的工具条目", () => {
+  const ctx: ClaudeParseContext = { calls: new Map() };
+  const out = parseClaudeRecords(
+    [
+      user("u1", [{ type: "text", text: "<command-name>/model</command-name>\n <command-message>model</command-message>\n <command-args>opus</command-args>" }]),
+      user("u2", [{ type: "text", text: "<local-command-stdout>Set model to `Opus 5.5`\n第二行</local-command-stdout>" }]),
+    ],
+    ctx,
+  );
+  assert.equal(out.length, 2);
+  assert.deepEqual(out[0], { kind: "user", id: "u1", text: "/model opus", images: [], time: "2026-11-21T10:00:05Z" });
+  const e = out[1]!;
+  assert.equal(e.kind, "tool");
+  assert.equal(e.kind === "tool" && e.name, "/model");
+  assert.equal(e.kind === "tool" && e.summary, "Set model to `Opus 5.5`");
+  assert.equal(e.kind === "tool" && e.result?.text, "Set model to `Opus 5.5`\n第二行");
+});
+
+test("空的命令输出不产生条目；stderr 标为错误；没有命令名时叫「命令输出」", () => {
+  const out = parseClaudeRecords([
+    user("u1", [{ type: "text", text: "<local-command-stdout></local-command-stdout>" }]),
+    user("u2", [{ type: "text", text: "<local-command-stderr>出错了</local-command-stderr>" }]),
+  ]);
+  assert.equal(out.length, 1);
+  const e = out[0]!;
+  assert.equal(e.kind === "tool" && e.name, "命令输出");
+  assert.equal(e.kind === "tool" && e.result?.isError, true);
+});
