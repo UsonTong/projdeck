@@ -18,6 +18,9 @@ import { openFiles, openSession } from "../router.ts";
 import { Bubbles } from "./Bubbles.tsx";
 import { useLiveState } from "@/lib/useLiveState.ts";
 import { Composer } from "./Composer.tsx";
+import { RemoteScreen } from "./RemoteScreen.tsx";
+import { useScreen } from "@/lib/remoteScreen.ts";
+import { cn } from "@/lib/utils";
 import { FileBrowser } from "./FileBrowser.tsx";
 import type { TerminalHandle } from "./GhosttyTerminal.tsx";
 import { KeyBar } from "./KeyBar.tsx";
@@ -58,6 +61,7 @@ const Loading = ({ label }: { label?: string }) => (
 export function SessionPage({ paneId }: { paneId: string }) {
   const { overview } = useLive();
   const wide = useWide();
+  const screen = useScreen(paneId);
   // 手机屏幕放不下电脑上的行列数，「自动」在手机上始终适配本设备
   const sizingPref = useTerminalSizing();
   const sizing = sizingPref === "auto" && !wide ? "fit" : sizingPref;
@@ -236,6 +240,16 @@ export function SessionPage({ paneId }: { paneId: string }) {
           </Button>
         </div>
       )}
+      <div className={cn("flex min-h-0 flex-1", wide ? "flex-row" : "flex-col")}>
+      {screen && (
+        <RemoteScreen
+          key={paneId}
+          paneId={paneId}
+          screen={screen}
+          className={cn("flex min-h-0 min-w-0 flex-col", wide ? "flex-[3] border-r" : "h-[45%] shrink-0 border-b")}
+        />
+      )}
+      <div className={cn("flex min-h-0 min-w-0 flex-1 flex-col", screen && wide && "flex-[2]")}>
       <div className="flex min-h-0 flex-1 flex-col">
         {view === "terminal" && session.restoreError ? (
           <Empty className="flex-1">
@@ -333,6 +347,8 @@ export function SessionPage({ paneId }: { paneId: string }) {
           working={session.status === "working" && session.kind !== "shell"}
         />
       )}
+      </div>
+      </div>
     </div>
   );
 }

@@ -559,10 +559,11 @@ export async function buildServer(config: Config, service: ProjdeckService, herd
 
   // 远程协助：输入客户编号 → 本机拉起 RustDesk 连过去，并告诉这个对话里的 AI 用 remote-ops 操作该机器
   // 网页对话：默认在电脑上拉起 RustDesk 窗口；手机页面传 { launch: false, viewer: true }，改用网页客户端显示画面
-  app.post<PaneParams & { Body: { target?: string; launch?: boolean; viewer?: boolean } }>("/api/sessions/:paneId/remote-assist", async (req) => {
+  app.post<PaneParams & { Body: { target?: string; launch?: boolean; viewer?: boolean; announce?: boolean } }>("/api/sessions/:paneId/remote-assist", async (req) => {
     await service.assertRemoteAssistSession(req.params.paneId);
     const r = await remoteAssist.connect(req.body?.target ?? "", { launch: req.body?.launch, viewer: req.body?.viewer === true });
-    await service.prompt(req.params.paneId, r.prompt);
+    // 网页刷新后只是重新取画面的登录信息，不用再告诉 AI 一遍
+    if (req.body?.announce !== false) await service.prompt(req.params.paneId, r.prompt);
     live.scheduleOverview();
     return { machine: r.machine, launched: r.launched, ...(r.viewer ? { viewer: r.viewer } : {}) };
   });

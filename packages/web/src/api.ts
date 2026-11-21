@@ -88,8 +88,12 @@ export const api = {
 
   prompt: (paneId: string, text: string, files: string[]) => request("POST", `${pane(paneId)}/prompt`, { text, files }),
   /** 远程协助：输入客户编号，电脑上拉起远程桌面，并告诉这个对话里的 AI 去操作该客户机。 */
-  remoteAssist: (paneId: string, target: string) =>
-    request<{ machine: { name: string; os: string; rustdeskId: string }; launched: boolean }>("POST", `${pane(paneId)}/remote-assist`, { target }),
+  remoteAssist: (paneId: string, target: string, opts: { launch?: boolean; viewer?: boolean; announce?: boolean } = {}) =>
+    request<{ machine: { name: string; os: string; rustdeskId: string }; launched: boolean; viewer?: { url: string; password: string } }>(
+      "POST",
+      `${pane(paneId)}/remote-assist`,
+      { target, ...opts },
+    ),
   keys: (paneId: string, keys: string[]) => request("POST", `${pane(paneId)}/keys`, { keys }),
   setHidden: (paneId: string, hidden: boolean) => request("POST", `${pane(paneId)}/hidden`, { hidden }),
   /** 拖动排序：把会话所在的 herdr 工作区移到另一个会话之前（null = 移到最后）。 */

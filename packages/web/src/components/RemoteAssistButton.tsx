@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { api } from "../api.ts";
+import { attachScreen } from "@/lib/remoteScreen.ts";
 
 const LAST_KEY = "projdeck:remote-assist:last";
 
@@ -29,11 +30,12 @@ export function RemoteAssistDialog(props: { paneId: string; open: boolean; onOpe
     if (!value || busy) return;
     setBusy(true);
     try {
-      const r = await api.remoteAssist(paneId, value);
+      // 画面直接挂在这个对话页上（网页版远程客户端），不再另开 RustDesk 窗口
+      const r = await api.remoteAssist(paneId, value, { launch: false, viewer: true });
       localStorage.setItem(LAST_KEY, value);
       onOpenChange(false);
-      if (r.launched) toast.success(`已连接「${r.machine.name}」，正在电脑上打开远程桌面`);
-      else toast.warning(`已连接「${r.machine.name}」，但没能自动打开远程桌面；AI 的终端通道可以正常使用`);
+      attachScreen(paneId, { target: value, machineName: r.machine.name, viewer: r.viewer });
+      toast.success(`已连接「${r.machine.name}」，屏幕显示在对话旁边`);
     } catch (err) {
       toast.error((err as Error).message);
     } finally {
@@ -51,7 +53,7 @@ export function RemoteAssistDialog(props: { paneId: string; open: boolean; onOpe
       <DialogContent className="sm:max-w-sm">
         <DialogHeader>
           <DialogTitle>远程协助</DialogTitle>
-          <DialogDescription>输入客户安装完成后显示的编号。会自动打开远程桌面，并让这个对话里的 AI 能在客户电脑上执行命令。</DialogDescription>
+          <DialogDescription>输入客户安装完成后显示的编号。客户的屏幕会显示在这个对话旁边，并让这个对话里的 AI 能在客户电脑上执行命令。</DialogDescription>
         </DialogHeader>
         <Input
           autoFocus
