@@ -515,6 +515,7 @@ class _ChatViewState extends State<ChatView> {
     }
     final t = app.transcripts[widget.session.paneId];
     final entries = t?.entries ?? const [];
+    final blocks = groupTurns(entries);
     return Column(
       children: [
         Expanded(
@@ -528,12 +529,12 @@ class _ChatViewState extends State<ChatView> {
               : ListView.builder(
                   reverse: true,
                   padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
-                  itemCount: entries.length,
+                  itemCount: blocks.length,
                   itemBuilder: (context, i) {
-                    final idx = entries.length - 1 - i;
-                    // 连续的助手文字只在第一条显示头像
-                    final first = idx == 0 || entries[idx - 1] is! AssistantEntry;
-                    return _Bubble(entry: entries[idx], projectId: widget.projectId, kind: widget.session.kind, showAvatar: first);
+                    final b = blocks[blocks.length - 1 - i];
+                    return b is TranscriptEntry
+                        ? _Bubble(entry: b, projectId: widget.projectId, kind: widget.session.kind)
+                        : _AgentTurn(run: b as List<TranscriptEntry>, kind: widget.session.kind);
                   },
                 ),
         ),
@@ -782,8 +783,7 @@ class _Bubble extends StatelessWidget {
   final TranscriptEntry entry;
   final String? projectId;
   final SessionKind kind;
-  final bool showAvatar;
-  const _Bubble({required this.entry, required this.projectId, required this.kind, this.showAvatar = true});
+  const _Bubble({required this.entry, required this.projectId, required this.kind});
 
   @override
   Widget build(BuildContext context) {
@@ -862,37 +862,7 @@ class _Bubble extends StatelessWidget {
           ),
         );
       case AssistantEntry():
-        final avatar = showAvatar ? AgentIcon(key: const Key('assistant-avatar'), kind: kind, size: 28) : const SizedBox(width: 28);
-        return Padding(
-          padding: const EdgeInsets.symmetric(vertical: 6),
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              avatar,
-              const SizedBox(width: 8),
-              Expanded(
-                child: MarkdownBody(
-            data: e.text,
-            selectable: true,
-            styleSheet: MarkdownStyleSheet.fromTheme(Theme.of(context)).copyWith(
-              p: const TextStyle(fontSize: 15, height: 1.55),
-              code: TextStyle(fontFamily: mono, fontSize: 13, backgroundColor: p.muted),
-              codeblockDecoration: BoxDecoration(
-                color: p.card,
-                borderRadius: BorderRadius.circular(10),
-                border: Border.all(color: p.border),
-              ),
-              codeblockPadding: const EdgeInsets.all(12),
-              blockquoteDecoration: BoxDecoration(
-                border: Border(left: BorderSide(color: p.border, width: 3)),
-              ),
-              tableBorder: TableBorder.all(color: p.border),
-            ),
-          ),
-              ),
-            ],
-          ),
-        );
+        return _AssistantBubble(text: e.text);
       case ToolEntry():
         final app = AppScope.read(context);
         return ToolRow(
@@ -901,5 +871,144 @@ class _Bubble extends StatelessWidget {
           imageFor: (path) => NetworkImage(app.conn.url(path).toString(), headers: app.conn.headers),
         );
     }
+  }
+}
+
+/// 把对话分成块：用户消息单独一块；连续的助手文字和工具调用合成一轮（一个头像 + 名字 + 时间）。
+List<Object> groupTurns(List<TranscriptEntry> entries) {
+  final out = <Object>[];
+  List<TranscriptEntry>? run;
+  for (final e in entries) {
+    if (e is UserEntry) {
+      run = null;
+      out.add(e);
+    } else {
+      if (run == null) {
+        run = [];
+        out.add(run);
+      }
+      run.add(e);
+    }
+  }
+  return out;
+}
+
+String? _clock(String? iso) {
+  final t = iso == null ? null : DateTime.tryParse(iso)?.toLocal();
+  return t == null ? null : '${t.hour.toString().padLeft(2, '0')}:${t.minute.toString().padLeft(2, '0')}';
+}
+
+/// 助手的一轮：左边智能体图标，右边「名字 时间」，下面是工具调用卡片和聊天气泡（与网页版一致）。
+class _AgentTurn extends StatelessWidget {
+  final List<TranscriptEntry> run;
+  final SessionKind kind;
+  const _AgentTurn({required this.run, required this.kind});
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    final app = AppScope.read(context);
+    final children = <Widget>[];
+    var tools = <ToolEntry>[];
+    void flush() {
+      if (tools.isEmpty) return;
+      children.add(_ToolCard(tools: tools, imageFor: (path) => NetworkImage(app.conn.url(path).toString(), headers: app.conn.headers)));
+      tools = [];
+    }
+
+    for (final e in run) {
+      if (e is ToolEntry) {
+        tools.add(e);
+      } else if (e is AssistantEntry) {
+        flush();
+        children.add(_AssistantBubble(text: e.text));
+      }
+    }
+    flush();
+    final time = _clock(run.first.time);
+    return Padding(
+      padding: const EdgeInsets.only(top: 8, bottom: 8),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          AgentIcon(key: const Key('assistant-avatar'), kind: kind, size: 28),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Padding(
+                  padding: const EdgeInsets.only(bottom: 4, top: 2),
+                  child: Row(
+                    children: [
+                      Text(kindLabel[kind] ?? '', style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+                      if (time != null) ...[const SizedBox(width: 8), Text(time, style: TextStyle(fontSize: 11, color: p.mutedFg))],
+                    ],
+                  ),
+                ),
+                ...children,
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 一组连续的工具调用，圈在一个卡片里。
+class _ToolCard extends StatelessWidget {
+  final List<ToolEntry> tools;
+  final ImageProvider Function(String path) imageFor;
+  const _ToolCard({required this.tools, required this.imageFor});
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    return Container(
+      key: const Key('tool-card'),
+      width: double.infinity,
+      margin: const EdgeInsets.only(bottom: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      decoration: BoxDecoration(
+        color: p.muted.withValues(alpha: 0.35),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: p.border),
+      ),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [for (final t in tools) ToolRow(key: ValueKey(t.id), entry: t, imageFor: imageFor)]),
+    );
+  }
+}
+
+/// 助手的聊天文字，圈在气泡里。
+class _AssistantBubble extends StatelessWidget {
+  final String text;
+  const _AssistantBubble({required this.text});
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    return Container(
+      key: const Key('assistant-bubble'),
+      margin: const EdgeInsets.only(bottom: 6),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+      decoration: BoxDecoration(
+        color: p.card,
+        borderRadius: const BorderRadius.only(topLeft: Radius.circular(4), topRight: Radius.circular(16), bottomLeft: Radius.circular(16), bottomRight: Radius.circular(16)),
+        border: Border.all(color: p.border),
+      ),
+      child: MarkdownBody(
+        data: text,
+        selectable: true,
+        styleSheet: MarkdownStyleSheet.fromTheme(Theme.of(context)).copyWith(
+          p: const TextStyle(fontSize: 15, height: 1.55),
+          code: TextStyle(fontFamily: mono, fontSize: 13, backgroundColor: p.muted),
+          codeblockDecoration: BoxDecoration(color: p.muted, borderRadius: BorderRadius.circular(10), border: Border.all(color: p.border)),
+          codeblockPadding: const EdgeInsets.all(12),
+          blockquoteDecoration: BoxDecoration(border: Border(left: BorderSide(color: p.border, width: 3))),
+          tableBorder: TableBorder.all(color: p.border),
+        ),
+      ),
+    );
   }
 }
