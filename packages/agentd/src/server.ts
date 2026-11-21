@@ -44,6 +44,7 @@ import { TerminalBridge } from "./terminal.ts";
 import { httpError, type ProjdeckService } from "./service.ts";
 import { MAX_UPLOAD_BYTES, saveUpload, SHARED_UPLOAD_ROOT } from "./uploads.ts";
 import { AdbRelay, parseReport } from "./adbRelay.ts";
+import { RemoteAssist } from "./remoteAssist.ts";
 import { CcSwitch } from "./ccswitch.ts";
 import { NotifyStream } from "./notifyStream.ts";
 import { ChatRoomRelay } from "./chatroom.ts";
@@ -396,6 +397,7 @@ export async function buildServer(config: Config, service: ProjdeckService, herd
   });
 
   // 远程 adb：手机 App 连上 /ws/adb，电脑上 adb 连 127.0.0.1:<adbRelayPort>（见 adbRelay.ts、docs/REMOTE_ADB.md）
+  const remoteAssist = new RemoteAssist();
   const adbRelay = new AdbRelay(config.adbRelayPort, "127.0.0.1", (m) => app.log.info(m));
   app.addHook("onClose", async () => adbRelay.stop());
   app.get("/api/adb", async () => ({ ...adbRelay.status(), command: `adb connect 127.0.0.1:${config.adbRelayPort}` }));
@@ -551,6 +553,37 @@ export async function buildServer(config: Config, service: ProjdeckService, herd
 
   app.post<PaneParams & { Body: PromptBody }>("/api/sessions/:paneId/prompt", async (req) => {
     await service.prompt(req.params.paneId, req.body.text ?? "", req.body.files);
+    live.scheduleOverview();
+    return { ok: true };
+  });
+
+  // 远程协助：输入客户编号 → 本机拉起 RustDesk 连过去，并告诉这个对话里的 AI 用 remote-ops 操作该机器
+  // 网页对话：默认在电脑上拉起 RustDesk 窗口；手机页面传 { launch: false, viewer: true }，改用网页客户端显示画面
+  app.post<PaneParams & { Body: { target?: string; launch?: boolean; viewer?: boolean } }>("/api/sessions/:paneId/remote-assist", async (req) => {
+    await service.assertRemoteAssistSession(req.params.paneId);
+    const r = await remoteAssist.connect(req.body?.target ?? "", { launch: req.body?.launch, viewer: req.body?.viewer === true });
+    await service.prompt(req.params.paneId, r.prompt);
+    live.scheduleOverview();
+    return { machine: r.machine, launched: r.launched, ...(r.viewer ? { viewer: r.viewer } : {}) };
+  });
+
+  // 对话里 AI 产出的图片（工具结果里的截图等）。只回传 MediaStore 放行的位图类型
+  app.get<{ Params: { paneId: string; id: string } }>("/api/sessions/:paneId/media/:id", async (req, reply) => {
+    const m = await service.mediaFor(req.params.paneId, req.params.id);
+    if (!m) return reply.status(404).send({ error: "图片已不在缓存里" });
+    return reply
+      .header("content-type", m.mime)
+      .header("cache-control", "private, max-age=86400")
+      .header("x-content-type-options", "nosniff")
+      .send(m.data);
+  });
+
+  // 对话视图的实时状态：正在做什么、需要选择什么
+  app.get<PaneParams>("/api/sessions/:paneId/live", async (req) => service.liveState(req.params.paneId));
+
+  // 在对话视图里回答终端里的选择提示（权限确认、选择题）
+  app.post<PaneParams & { Body: { picks?: number[]; fingerprint?: string } }>("/api/sessions/:paneId/choose", async (req) => {
+    await service.choose(req.params.paneId, req.body?.picks ?? [], String(req.body?.fingerprint ?? ""));
     live.scheduleOverview();
     return { ok: true };
   });

@@ -1,0 +1,103 @@
+import { MonitorIcon } from "lucide-react";
+import { useEffect, useState } from "react";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { InputGroupButton } from "@/components/ui/input-group";
+import { Input } from "@/components/ui/input";
+import { Spinner } from "@/components/ui/spinner";
+import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
+import { api } from "../api.ts";
+
+const LAST_KEY = "projdeck:remote-assist:last";
+
+/** 能用「远程协助」的对话类型：与 agentd 的 REMOTE_ASSIST_KINDS 保持一致（这些智能体都接入了 remote-ops 的终端工具）。 */
+export const canRemoteAssist = (kind: string) => ["claude", "codex", "harness", "agy", "agyDesktop"].includes(kind);
+
+/**
+ * 「远程协助」弹窗：输入客户的编号 → 电脑上自动打开远程桌面，
+ * 并告诉这个对话里的 AI 已连上哪台客户机，之后它可以用 remote-ops 的终端工具操作。
+ * 入口有两处：对话输入框里的按钮、会话右上角「更多」菜单（终端视图里没有输入框时用这个）。
+ */
+export function RemoteAssistDialog(props: { paneId: string; open: boolean; onOpenChange: (open: boolean) => void }) {
+  const { paneId, open, onOpenChange } = props;
+  const [target, setTarget] = useState("");
+  const [busy, setBusy] = useState(false);
+
+  const submit = async () => {
+    const value = target.trim();
+    if (!value || busy) return;
+    setBusy(true);
+    try {
+      const r = await api.remoteAssist(paneId, value);
+      localStorage.setItem(LAST_KEY, value);
+      onOpenChange(false);
+      if (r.launched) toast.success(`已连接「${r.machine.name}」，正在电脑上打开远程桌面`);
+      else toast.warning(`已连接「${r.machine.name}」，但没能自动打开远程桌面；AI 的终端通道可以正常使用`);
+    } catch (err) {
+      toast.error((err as Error).message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  // 每次打开时预填上次用的编号（打开由外部控制，所以不能放在 onOpenChange 里）
+  useEffect(() => {
+    if (open) setTarget(localStorage.getItem(LAST_KEY) ?? "");
+  }, [open]);
+
+  return (
+    <Dialog open={open} onOpenChange={(o) => !busy && onOpenChange(o)}>
+      <DialogContent className="sm:max-w-sm">
+        <DialogHeader>
+          <DialogTitle>远程协助</DialogTitle>
+          <DialogDescription>输入客户安装完成后显示的编号。会自动打开远程桌面，并让这个对话里的 AI 能在客户电脑上执行命令。</DialogDescription>
+        </DialogHeader>
+        <Input
+          autoFocus
+          value={target}
+          onChange={(e) => setTarget(e.target.value)}
+          onFocus={(e) => e.currentTarget.select()}
+          placeholder="客户编号，如 66214413"
+          aria-label="客户编号"
+          inputMode="text"
+          autoComplete="off"
+          className="text-base md:text-sm"
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && !e.nativeEvent.isComposing) {
+              e.preventDefault();
+              void submit();
+            }
+          }}
+        />
+        <DialogFooter>
+          <Button variant="outline" disabled={busy} onClick={() => onOpenChange(false)}>
+            取消
+          </Button>
+          <Button disabled={busy || !target.trim()} onClick={() => void submit()}>
+            {busy && <Spinner />}
+            连接
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
+/** 对话输入框里的按钮。 */
+export function RemoteAssistButton(props: { paneId: string }) {
+  const [open, setOpen] = useState(false);
+  return (
+    <>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <InputGroupButton size="icon-sm" variant="ghost" aria-label="远程协助" onClick={() => setOpen(true)}>
+            <MonitorIcon />
+          </InputGroupButton>
+        </TooltipTrigger>
+        <TooltipContent>远程协助：输入客户编号，自动远程并让 AI 可操作</TooltipContent>
+      </Tooltip>
+      <RemoteAssistDialog paneId={props.paneId} open={open} onOpenChange={setOpen} />
+    </>
+  );
+}

@@ -1,0 +1,48 @@
+
+❯ 【远程协助】已连接客户机「DESKTOP-0NE5S5U」（windows/amd64，远程编号                              
+  66214413）。你有两套工具可以操作它，machine 都填 "DESKTOP-0NE5S5U"：                              
+  1. remote-ops 的 run_command：在客户机上执行命令（Windows 用 PowerShell                           
+  语法）。能用命令解决的事优先用它，更快更稳。                                                      
+  2. remote-screen 的 remote_screenshot / remote_click / remote_type / remote_key / remote_scroll / 
+  remote_drag：真正操作客户机的图形界面。先 remote_screenshot 看屏幕，用截图上的坐标点击；每次点击  
+  前都要看最新截图，不要用旧坐标；客户机画面有一两秒延迟，窗口没出现就再截一次图，不要重复点击。    
+     先用 run_command 执行 whoami                                                                   
+  确认通道可用，然后简短告诉我结果，等我下一步指示。不要擅自做修改性操作。                          
+
+  Called remote-ops 
+
+● 通道可用。在客户机「DESKTOP-0NE5S5U」上执行 whoami，返回 nt authority\system，说明命令是以 SYSTEM
+  最高权限运行的。
+
+  我没有做任何修改。请告诉我下一步要做什么。
+
+✻ Crunched for 7s · done 18:53
+
+❯ 请用 remote_screenshot 截一张客户机屏幕，然后一句话说你看到了什么。只截图，不要点击。             
+
+  Called remote-screen 
+
+● 客户机桌面上打开着资源管理器，位于 C:\Program Files (x86)\Steam\config 目录，里面有
+  config.vdf、loginusers.vdf 等文件。右上角是 RustDesk/projdeck
+  的连接窗口，显示已连接。我只截了图，没有点击。
+
+✻ Cooked for 12s · done 18:54
+
+❯ 用 AskUserQuestion 工具问我一个单选题：今天想先处理哪件事？选项：整理文档、修复                   
+  bug、写测试。问完等我回答，什么都不要再做。                                                       
+────────────────────────────────────────────────────────────────────────────────────────────────────
+ ☐ 今日任务 
+
+今天想先处理哪件事？
+
+❯ 1. 整理文档
+     整理和完善现有文档
+  2. 修复 bug
+     定位并修复已知问题
+  3. 写测试
+     补充测试用例
+  4. Type something.
+────────────────────────────────────────────────────────────────────────────────────────────────────
+  5. Chat about this
+
+Enter to select · ↑/↓ to navigate · Esc to cancel

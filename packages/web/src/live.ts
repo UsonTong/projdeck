@@ -1,3 +1,4 @@
+import { mergeEntries } from "./lib/transcript.ts";
 import { useEffect, useState, useSyncExternalStore } from "react";
 import type { ClientMessage, Overview, PresentedResource, ServerMessage, TranscriptEntry } from "@projdeck/shared";
 import { refreshTheme } from "@/lib/terminalTheme";
@@ -76,9 +77,8 @@ class LiveConnection {
       const { page } = msg;
       if (page.reset) p.transcript = page.entries;
       else {
-        // 新客户端加入时服务端可能重复发送同一段，按 id 去重
-        const seen = new Set(p.transcript.map((e) => e.id));
-        p.transcript = [...p.transcript, ...page.entries.filter((e) => !seen.has(e.id))];
+        // 同 id 的替换（工具的输出/图片是之后才到的）、新的追加；新客户端加入时服务端可能重复发同一段，替换也安全
+        p.transcript = mergeEntries(p.transcript, page.entries);
       }
       p.conversationId = page.conversationId;
     }

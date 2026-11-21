@@ -1,5 +1,5 @@
 import type { SessionKind } from "@projdeck/shared";
-import { FileIcon, PaperclipIcon, TriangleAlertIcon, XIcon } from "lucide-react";
+import { FileIcon, PaperclipIcon, SquareIcon, TriangleAlertIcon, XIcon } from "lucide-react";
 import { ArrowUp, Check, LoaderCircle } from "lucide";
 import { MorphIcon } from "morphicons/react";
 import { useEffect, useRef, useState, type ClipboardEvent, type DragEvent } from "react";
@@ -12,6 +12,7 @@ import { formatSize, uploadFile } from "@/lib/upload";
 import { cn } from "@/lib/utils";
 import { api } from "../api.ts";
 import { useLive } from "../live.ts";
+import { RemoteAssistButton, canRemoteAssist } from "./RemoteAssistButton.tsx";
 
 interface Attachment {
   id: number;
@@ -35,8 +36,23 @@ export function Composer(props: {
   /** 宽屏对话视图下与消息列同宽居中。 */
   centered?: boolean;
   onSent?: () => void;
+  /** 会话正在工作：显示「停止」按钮。 */
+  working?: boolean;
 }) {
   const { paneId, kind } = props;
+  const [stopping, setStopping] = useState(false);
+  const stop = async () => {
+    if (stopping) return;
+    setStopping(true);
+    try {
+      await api.cancel(paneId);
+    } catch (err) {
+      toast.error((err as Error).message);
+    } finally {
+      // 给 agent 一点时间响应；状态变回空闲后按钮自己会消失
+      setTimeout(() => setStopping(false), 1200);
+    }
+  };
   const live = useLive();
   const [text, setTextState] = useState(() => live.getDraft(paneId) || localStorage.getItem(draftKey(paneId)) || "");
   const [focused, setFocused] = useState(false);
@@ -178,16 +194,30 @@ export function Composer(props: {
               <TooltipContent>添加图片或文件（最大 1GB）</TooltipContent>
             </Tooltip>
           )}
+          {canRemoteAssist(kind) && <RemoteAssistButton paneId={paneId} />}
           <span className="ml-auto hidden text-xs text-muted-foreground md:inline">
             <Kbd>Ctrl</Kbd> + <Kbd>Enter</Kbd> 发送
           </span>
-          {/* 手机上没有上面的快捷键提示，ml-auto 让发送按钮始终靠右 */}
-          <InputGroupButton size="icon-sm" variant="default" className="ml-auto rounded-full md:ml-0" aria-label="发送" disabled={!canSend} onClick={() => void send()}>
-            <MorphIcon
-              icon={sending || uploading ? LoaderCircle : sent ? Check : ArrowUp}
-              className={cn(sending || uploading ? "animate-spin" : undefined)}
-            />
-          </InputGroupButton>
+          {/* 手机上没有上面的快捷键提示，ml-auto 让按钮始终靠右 */}
+          <div className="ml-auto flex items-center gap-2 md:ml-0">
+            {props.working && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <InputGroupButton size="sm" variant="outline" aria-label="停止" disabled={stopping} onClick={() => void stop()}>
+                    {stopping ? <Spinner /> : <SquareIcon className="fill-current" />}
+                    停止
+                  </InputGroupButton>
+                </TooltipTrigger>
+                <TooltipContent>停止这一轮（相当于按 Esc）</TooltipContent>
+              </Tooltip>
+            )}
+            <InputGroupButton size="icon-sm" variant="default" className="rounded-full" aria-label="发送" disabled={!canSend} onClick={() => void send()}>
+              <MorphIcon
+                icon={sending || uploading ? LoaderCircle : sent ? Check : ArrowUp}
+                className={cn(sending || uploading ? "animate-spin" : undefined)}
+              />
+            </InputGroupButton>
+          </div>
         </InputGroupAddon>
       </InputGroup>
       <input

@@ -104,7 +104,61 @@ export interface ProjectSuggestion {
 export type TranscriptEntry =
   | { kind: "user"; id: string; text: string; images: string[]; time?: string }
   | { kind: "assistant"; id: string; text: string; time?: string }
-  | { kind: "tool"; id: string; name: string; summary: string; time?: string };
+  | { kind: "tool"; id: string; name: string; summary: string; callId?: string; result?: ToolResult; time?: string };
+
+/**
+ * 工具的输出。结果在调用之后的记录里才出现，所以用同一个 id 再发一次带 result 的「tool」条目，
+ * 收到的一方按 id 替换（旧版客户端按 id 去重，会忽略这次更新，不会出乱子）。
+ */
+export interface ToolResult {
+  /** 文本输出（过长会被截断）。 */
+  text: string;
+  isError?: boolean;
+  /** 工具产出的图片（例如截图），是 /api/sessions/:paneId/media/:id 这样的地址。 */
+  images?: string[];
+}
+
+// ---- 对话视图的实时状态：正在做什么、需要你选择什么 ----
+
+export interface PromptOption {
+  /** 在 options 里的位置（从 0 开始）。 */
+  index: number;
+  /** 画面上的编号（1、2、…）；多选题的 Submit 行没有。 */
+  number?: number;
+  label: string;
+  description?: string;
+  /** 多选题里是否已勾选。 */
+  checked?: boolean;
+  /** option 普通选项；other 要自己输入文字的；submit 多选题的提交行。 */
+  kind: "option" | "other" | "submit";
+}
+
+/** 从终端画面里解析出的、需要你选择的提示（权限确认、选择题、审批等）。 */
+export interface ScreenPrompt {
+  title: string;
+  /** 补充内容，例如权限确认里要执行的命令。 */
+  detail: string[];
+  /** 多个问题时顶部的标签页。 */
+  tabs: { label: string; done: boolean }[];
+  options: PromptOption[];
+  /** 终端光标所在选项的 index。 */
+  cursor: number;
+  multi: boolean;
+  hint: string;
+  /** 提示内容的指纹：选择时带回来，提示已经变化（比如进了下一题）就拒绝，免得选错。 */
+  fingerprint: string;
+}
+
+/** 「正在做什么」的状态行，例如 Clauding… (11s · ↓ 396 tokens)。 */
+export interface Activity {
+  label: string;
+  detail: string;
+}
+
+export interface LiveState {
+  activity: Activity | null;
+  prompt: ScreenPrompt | null;
+}
 
 export interface TranscriptPage {
   /** 会话记录不可用时为 null，前端回退到终端视图。 */

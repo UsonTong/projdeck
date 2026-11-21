@@ -37,15 +37,35 @@ interface ClaudeRecord {
 
 type ContentBlock =
   | { type: "text"; text: string }
-  | { type: "image" }
+  | { type: "image"; source?: { type?: string; media_type?: string; data?: string } }
   | { type: "tool_use"; id: string; name: string; input: unknown }
-  | { type: "tool_result" }
+  | { type: "tool_result"; tool_use_id?: string; content?: string | ContentBlock[]; is_error?: boolean }
   | { type: "thinking" };
+
+type ToolEntry = Extract<TranscriptEntry, { kind: "tool" }>;
+
+/** 解析时的共享状态：工具调用和它的结果可能出现在不同批次的记录里，所以调用要记下来。 */
+export interface ClaudeParseContext {
+  /** tool_use 的 id → 已发出的工具条目。会被原地更新。 */
+  calls: Map<string, ToolEntry>;
+  /** 把工具结果里的图片存起来并返回访问地址；返回 null 表示丢弃（太大等）。不提供则不处理图片。 */
+  storeImage?: (id: string, mime: string, base64: string) => string | null;
+}
+
+const RESULT_TEXT_MAX = 3000;
+const MAX_REMEMBERED_CALLS = 1000;
+
+function resultText(content: string | ContentBlock[] | undefined): string {
+  const raw = typeof content === "string" ? content : (content ?? []).filter((b): b is Extract<ContentBlock, { type: "text" }> => b.type === "text").map((b) => b.text).join("\n");
+  // Claude 在含图片的工具结果里会夹一行 [Image: source: 路径] 的内部备注，不是给人看的
+  const t = raw.split("\n").filter((l) => !/^\s*\[Image: source: .*\]\s*$/.test(l)).join("\n").replace(/\s+$/, "");
+  return t.length > RESULT_TEXT_MAX ? `${t.slice(0, RESULT_TEXT_MAX)}\n…（共 ${t.length} 字符，已截断）` : t;
+}
 
 const IMAGE_SOURCE = /^\[Image: source: (.+)\]$/;
 
 /** 把 Claude Code 的 jsonl 记录转成聊天气泡。 */
-export function parseClaudeRecords(records: unknown[]): TranscriptEntry[] {
+export function parseClaudeRecords(records: unknown[], ctx: ClaudeParseContext = { calls: new Map() }): TranscriptEntry[] {
   const entries: TranscriptEntry[] = [];
   let lastUser: Extract<TranscriptEntry, { kind: "user" }> | undefined;
 
@@ -57,6 +77,24 @@ export function parseClaudeRecords(records: unknown[]): TranscriptEntry[] {
 
     if (r.type === "user") {
       const blocks: ContentBlock[] = typeof content === "string" ? [{ type: "text", text: content }] : (content ?? []);
+      // 工具结果：补到之前发出的那条工具条目上，用同一个 id 再发一次（见 ToolResult 的说明）
+      blocks.forEach((b, bi) => {
+        if (b.type !== "tool_result" || !b.tool_use_id) return;
+        const call = ctx.calls.get(b.tool_use_id);
+        if (!call) return;
+        const images: string[] = [];
+        if (Array.isArray(b.content) && ctx.storeImage) {
+          b.content.forEach((c, ci) => {
+            if (c.type === "image" && c.source?.type === "base64" && c.source.data) {
+              const url = ctx.storeImage!(`${r.uuid}:r${bi}:${ci}`, c.source.media_type || "image/png", c.source.data);
+              if (url) images.push(url);
+            }
+          });
+        }
+        const updated: ToolEntry = { ...call, result: { text: resultText(b.content), ...(b.is_error ? { isError: true } : {}), ...(images.length ? { images } : {}) } };
+        ctx.calls.set(b.tool_use_id, updated);
+        entries.push(updated);
+      });
       const text = blocks
         .filter((b): b is Extract<ContentBlock, { type: "text" }> => b.type === "text")
         .map((b) => b.text)
@@ -76,7 +114,12 @@ export function parseClaudeRecords(records: unknown[]): TranscriptEntry[] {
       content.forEach((b, i) => {
         const id = `${r.uuid}:${i}`;
         if (b.type === "text" && b.text.trim()) entries.push({ kind: "assistant", id, text: b.text, time });
-        else if (b.type === "tool_use") entries.push({ kind: "tool", id, name: b.name, summary: summarizeInput(b.input), time });
+        else if (b.type === "tool_use") {
+          const e: ToolEntry = { kind: "tool", id, name: b.name, summary: summarizeInput(b.input), callId: b.id, time };
+          entries.push(e);
+          ctx.calls.set(b.id, e);
+          if (ctx.calls.size > MAX_REMEMBERED_CALLS) ctx.calls.delete(ctx.calls.keys().next().value!);
+        }
       });
     }
   }

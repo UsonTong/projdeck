@@ -4,6 +4,7 @@ import { readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type {
+  LiveState,
   FolderListing,
   AgentKind,
   ArchivedSession,
@@ -21,7 +22,9 @@ import { HerdrError, type HerdrClient } from "./herdr/client.ts";
 import type { HerdrAgent, HerdrPane } from "./herdr/types.ts";
 import { attribute, isWithin } from "./projects/attribution.ts";
 import { defaultArgs, type ProjectStore } from "./projects/store.ts";
-import { findClaudeTranscript, parseClaudeRecords } from "./transcript/claude.ts";
+import { findClaudeTranscript, parseClaudeRecords, type ClaudeParseContext } from "./transcript/claude.ts";
+import { MediaStore, collapseById } from "./media.ts";
+import { fingerprintOf, parseActivity, parsePrompt, planChoice } from "./screens/prompt.ts";
 import { listCodexRollouts, matchCodexRollouts, parseCodexRecords, type CodexRollout } from "./transcript/codex.ts";
 import { findPiSession, parsePiRecords, piSessionId } from "./transcript/pi.ts";
 import { findAgyTranscript, parseAgyRecords } from "./transcript/agy.ts";
@@ -32,6 +35,7 @@ import { SHARED_UPLOAD_ROOT } from "./uploads.ts";
 import { HarnessClient } from "./harness/client.ts";
 import { harnessKey, isHarnessKey, type HarnessBackend, type HarnessSession } from "./harness/backend.ts";
 import { AgyDesktopBackend, agyDesktopKey, isAgyDesktopKey } from "./agyDesktop/backend.ts";
+import { REMOTE_ASSIST_KINDS } from "./remoteAssist.ts";
 
 export function httpError(statusCode: number, message: string): Error {
   return Object.assign(new Error(message), { statusCode });
@@ -664,11 +668,48 @@ export class ProjdeckService {
     }
   }
 
+  /** 远程协助只允许配了 remote-ops 工具的 AI 对话（见 REMOTE_ASSIST_KINDS）。 */
+  async assertRemoteAssistSession(paneId: string): Promise<void> {
+    const { session } = await this.lookup(paneId);
+    if (!REMOTE_ASSIST_KINDS.includes(session.kind)) throw httpError(400, "远程协助目前只支持 Claude Code、Codex、DeepSeek 和 Antigravity 的对话");
+  }
+
   async cancel(paneId: string): Promise<void> {
     const { session } = await this.lookup(paneId);
     if (session.kind === "harness") return this.harness.cancel(session.conversationId!);
     if (session.kind === "agyDesktop") return this.agyDesktop.cancel(session.conversationId!);
-    await this.keys(paneId, ["ctrl+c"]);
+    // Claude Code 和 Codex 都是按一次 Esc 中断当前这一轮；Ctrl+C 连按两次会直接退出，不适合当「停止」
+    await this.keys(paneId, [session.kind === "claude" || session.kind === "codex" ? "esc" : "ctrl+c"]);
+  }
+
+  /**
+   * 对话视图的实时状态：正在做什么（状态行）、是否有需要选择的提示。
+   * 只有跑在终端里的 agent 才有；Harness / Antigravity 桌面版有自己的通道。
+   * 选择提示只在状态是「等待处理」时才解析，减少把普通编号列表误当成提示的机会。
+   */
+  async liveState(paneId: string): Promise<LiveState> {
+    const { session } = await this.lookup(paneId);
+    if (session.kind === "shell" || session.kind === "harness" || session.kind === "agyDesktop") return { activity: null, prompt: null };
+    const screen = await this.herdr.readPane(paneId, 60);
+    const activity = session.status === "working" ? parseActivity(screen) : null;
+    const parsed = session.status === "blocked" ? parsePrompt(screen) : null;
+    return { activity, prompt: parsed ? { ...parsed, fingerprint: fingerprintOf(parsed) } : null };
+  }
+
+  /**
+   * 在对话视图里回答终端里的选择提示。重新读一遍屏幕再换算按键，并核对指纹：
+   * 如果提示已经变了（比如已经进了下一题），拒绝执行，免得把上一题的选择按到下一题上。
+   */
+  async choose(paneId: string, picks: number[], fingerprint: string): Promise<void> {
+    const { session } = await this.lookup(paneId);
+    if (session.kind === "shell" || session.kind === "harness" || session.kind === "agyDesktop") throw httpError(400, "这个对话不支持在这里选择");
+    if (!Array.isArray(picks) || picks.some((n) => !Number.isInteger(n) || n < 0 || n > 50)) throw httpError(400, "选择无效");
+    const parsed = parsePrompt(await this.herdr.readPane(paneId, 60));
+    if (!parsed) throw httpError(409, "现在没有需要选择的提示，可能已经处理了");
+    if (fingerprintOf(parsed) !== fingerprint) throw httpError(409, "提示已经变了，请看最新的内容再选");
+    const keys = planChoice(parsed, picks);
+    if (!keys) throw httpError(400, "这个选项需要自己输入文字，请切到终端处理");
+    for (let i = 0; i < keys.length; i += 16) await this.herdr.sendKeys(paneId, keys.slice(i, i + 16));
   }
 
   async keys(paneId: string, keys: string[]): Promise<void> {
@@ -866,15 +907,42 @@ export class ProjdeckService {
     if (!file) return { ...empty, conversationId: session.conversationId };
 
     const chunk = await readJsonl(file, cursor);
-    const entries =
+    const entries = collapseById(
       session.kind === "claude"
-        ? parseClaudeRecords(chunk.records)
+        ? parseClaudeRecords(chunk.records, this.claudeContext(paneId, session.conversationId))
         : session.kind === "pi"
           ? parsePiRecords(chunk.records)
           : session.kind === "agy"
             ? parseAgyRecords(chunk.records)
-            : parseCodexRecords(chunk.records, chunk.cursor);
+            : parseCodexRecords(chunk.records, chunk.cursor),
+    );
     return { conversationId: session.conversationId, entries, cursor: chunk.cursor, reset: chunk.reset };
+  }
+
+  /** 每个对话一份「工具调用记忆」：工具结果可能在后一批记录里才出现。 */
+  private readonly claudeCalls = new Map<string, ClaudeParseContext["calls"]>();
+  /** 对话里 AI 产出的图片（工具结果里的截图等）。 */
+  readonly media = new MediaStore();
+
+  private claudeContext(paneId: string, conversationId: string): ClaudeParseContext {
+    let calls = this.claudeCalls.get(conversationId);
+    if (!calls) {
+      if (this.claudeCalls.size > 50) this.claudeCalls.delete(this.claudeCalls.keys().next().value!);
+      this.claudeCalls.set(conversationId, (calls = new Map()));
+    }
+    return {
+      calls,
+      storeImage: (id, mime, b64) =>
+        this.media.put(`${conversationId}:${id}`, mime, Buffer.from(b64, "base64"))
+          ? `/api/sessions/${encodeURIComponent(paneId)}/media/${encodeURIComponent(id)}`
+          : null,
+    };
+  }
+
+  /** 取对话里的一张图片。 */
+  async mediaFor(paneId: string, id: string) {
+    const { session } = await this.lookup(paneId);
+    return session.conversationId ? this.media.get(`${session.conversationId}:${id}`) : undefined;
   }
 
   /** 独立后端有原生事件订阅时优先用它；herdr 仍使用现有 JSONL 轮询。 */

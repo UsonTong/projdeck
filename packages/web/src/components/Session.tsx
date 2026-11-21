@@ -16,6 +16,7 @@ import { useSwipeNav } from "@/lib/swipe";
 import { useLive, usePane, useWide } from "../live.ts";
 import { openFiles, openSession } from "../router.ts";
 import { Bubbles } from "./Bubbles.tsx";
+import { useLiveState } from "@/lib/useLiveState.ts";
 import { Composer } from "./Composer.tsx";
 import { FileBrowser } from "./FileBrowser.tsx";
 import type { TerminalHandle } from "./GhosttyTerminal.tsx";
@@ -289,19 +290,11 @@ export function SessionPage({ paneId }: { paneId: string }) {
             projectId={project?.id ?? null}
             agent={session.kind === "shell" ? "claude" : session.kind}
             status={session.status}
+            hasTerminal={hasTerminal}
+            onTerminal={() => chooseView("terminal")}
           />
         )}
       </div>
-
-      {view === "bubbles" && hasTerminal && session.status === "blocked" && (
-        <button
-          className="flex items-center gap-2 border-t border-destructive/40 bg-destructive/10 px-3 py-2 text-left text-sm text-destructive"
-          onClick={() => chooseView("terminal")}
-        >
-          <TriangleAlertIcon className="size-4 shrink-0" />
-          需要你处理（权限确认或选项菜单），切到终端操作
-        </button>
-      )}
 
       {view === "terminal" && !session.restoreError && (
         <KeyBar
@@ -337,21 +330,51 @@ export function SessionPage({ paneId }: { paneId: string }) {
           kind={session.kind}
           centered={view === "bubbles"}
           onSent={() => setComposerOpen(false)}
+          working={session.status === "working" && session.kind !== "shell"}
         />
       )}
     </div>
   );
 }
 
-function BubblesView(props: { paneId: string; projectId: string | null; agent: AgentKind; status: Session["status"] }) {
+/** 跑在终端里的 agent 才有实时状态；Harness / Antigravity 桌面版有自己的通道。 */
+const TERMINAL_AGENTS: AgentKind[] = ["claude", "codex", "pi", "agy"];
+
+function BubblesView(props: {
+  paneId: string;
+  projectId: string | null;
+  agent: AgentKind;
+  status: Session["status"];
+  hasTerminal: boolean;
+  onTerminal: () => void;
+}) {
   const pane = usePane(props.paneId);
+  // 工作中或等待处理时才轮询：正在做什么、需要选择什么
+  const active = TERMINAL_AGENTS.includes(props.agent) && (props.status === "working" || props.status === "blocked");
+  const live = useLiveState(props.paneId, active);
   return (
-    <Bubbles
-      entries={pane?.transcript ?? []}
-      projectId={props.projectId}
-      conversationId={pane?.conversationId ?? null}
-      agent={props.agent}
-      status={props.status}
-    />
+    <>
+      <Bubbles
+        entries={pane?.transcript ?? []}
+        projectId={props.projectId}
+        conversationId={pane?.conversationId ?? null}
+        agent={props.agent}
+        status={props.status}
+        paneId={props.paneId}
+        activity={live.activity}
+        prompt={live.prompt}
+        onLiveRefresh={() => void live.refresh()}
+      />
+      {/* 解析不出选项时的兜底：还是得去终端处理 */}
+      {props.hasTerminal && props.status === "blocked" && !live.prompt && (
+        <button
+          className="flex shrink-0 items-center gap-2 border-t border-destructive/40 bg-destructive/10 px-3 py-2 text-left text-sm text-destructive"
+          onClick={props.onTerminal}
+        >
+          <TriangleAlertIcon className="size-4 shrink-0" />
+          需要你处理（权限确认或选项菜单），切到终端操作
+        </button>
+      )}
+    </>
   );
 }

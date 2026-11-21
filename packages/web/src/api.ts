@@ -2,6 +2,7 @@ import type {
   AgyDesktopStatus,
   ArchivedSession,
   CcSwitchStatus,
+  LiveState,
   CcUsage,
   CcUsageRange,
   AgentKeySummary,
@@ -57,6 +58,10 @@ export const api = {
   connectHarness: (connectionUrl: string) => request<HarnessStatus>("PUT", "/api/harness", { connectionUrl }),
   recheckAgyDesktop: () => request<AgyDesktopStatus>("POST", "/api/agy-desktop/recheck"),
   cancel: (paneId: string) => request("POST", `${pane(paneId)}/cancel`),
+  /** 对话视图的实时状态：正在做什么、是否有需要选择的提示。 */
+  live: (paneId: string) => request<LiveState>("GET", `${pane(paneId)}/live`),
+  /** 回答终端里的选择提示；fingerprint 来自 live() 返回的 prompt，提示变了服务端会拒绝（409）。 */
+  choose: (paneId: string, picks: number[], fingerprint: string) => request("POST", `${pane(paneId)}/choose`, { picks, fingerprint }),
   /** 在原终端里重启 agent 并接上原对话（换了 CC Switch 供应商后用）。 */
   restartSession: (paneId: string, force = false) => request("POST", `${pane(paneId)}/restart`, { force }),
   overview: () => request<Overview>("GET", "/api/overview"),
@@ -82,6 +87,9 @@ export const api = {
   startUnassignedSession: (kind: SessionKind) => request<{ paneId: string }>("POST", "/api/sessions", { kind }),
 
   prompt: (paneId: string, text: string, files: string[]) => request("POST", `${pane(paneId)}/prompt`, { text, files }),
+  /** 远程协助：输入客户编号，电脑上拉起远程桌面，并告诉这个对话里的 AI 去操作该客户机。 */
+  remoteAssist: (paneId: string, target: string) =>
+    request<{ machine: { name: string; os: string; rustdeskId: string }; launched: boolean }>("POST", `${pane(paneId)}/remote-assist`, { target }),
   keys: (paneId: string, keys: string[]) => request("POST", `${pane(paneId)}/keys`, { keys }),
   setHidden: (paneId: string, hidden: boolean) => request("POST", `${pane(paneId)}/hidden`, { hidden }),
   /** 拖动排序：把会话所在的 herdr 工作区移到另一个会话之前（null = 移到最后）。 */

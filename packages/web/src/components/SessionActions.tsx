@@ -1,5 +1,5 @@
 import type { Session } from "@projdeck/shared";
-import { AArrowDownIcon, AArrowUpIcon, ArchiveIcon, CheckIcon, EllipsisIcon, EyeIcon, EyeOffIcon, HistoryIcon, PencilIcon, RotateCwIcon, SquareIcon, type LucideIcon } from "lucide-react";
+import { AArrowDownIcon, AArrowUpIcon, ArchiveIcon, CheckIcon, EllipsisIcon, EyeIcon, EyeOffIcon, HistoryIcon, MonitorIcon, PencilIcon, RotateCwIcon, SquareIcon, type LucideIcon } from "lucide-react";
 import { Fragment, useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -14,6 +14,7 @@ import { api } from "../api.ts";
 import { openSession } from "../router.ts";
 import { confirmDialog } from "./Confirm.tsx";
 import { canRestart } from "../lib/restart.ts";
+import { RemoteAssistDialog, canRemoteAssist } from "./RemoteAssistButton.tsx";
 
 const fail = (err: unknown) => toast.error((err as Error).message);
 
@@ -40,6 +41,7 @@ export function SessionActions(props: {
   const { session } = props;
   const [sheet, setSheet] = useState(false);
   const [codexPicker, setCodexPicker] = useState(false);
+  const [remoteAssist, setRemoteAssist] = useState(false);
 
   const archive = async () => {
     if (session.status === "working") {
@@ -85,6 +87,9 @@ export function SessionActions(props: {
       { key: "font-", label: `缩小字号（${props.fontSize}）`, icon: AArrowDownIcon, run: () => props.onFontSize(-1), keepOpen: true },
       { key: "font+", label: `放大字号（${props.fontSize}）`, icon: AArrowUpIcon, run: () => props.onFontSize(1), keepOpen: true },
     );
+  }
+  if (canRemoteAssist(session.kind)) {
+    actions.push({ key: "remote-assist", label: "远程协助（输入客户编号）", icon: MonitorIcon, run: () => setRemoteAssist(true) });
   }
   actions.push({ key: "rename", label: "重命名", icon: PencilIcon, run: props.onRename });
   actions.push({
@@ -163,6 +168,7 @@ export function SessionActions(props: {
       </Sheet>
 
       {session.kind === "codex" && <CodexConversationDialog session={session} open={codexPicker} onOpenChange={setCodexPicker} />}
+      {canRemoteAssist(session.kind) && <RemoteAssistDialog paneId={session.paneId} open={remoteAssist} onOpenChange={setRemoteAssist} />}
     </>
   );
 }

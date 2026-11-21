@@ -1,7 +1,9 @@
-import type { AgentKind, Session, TranscriptEntry } from "@projdeck/shared";
+import type { Activity, AgentKind, ScreenPrompt, Session, TranscriptEntry } from "@projdeck/shared";
 import {
   ArrowDownIcon,
   BotIcon,
+  ChevronRightIcon,
+  ImageOffIcon,
   FileIcon,
   FilePenIcon,
   FileTextIcon,
@@ -13,14 +15,16 @@ import {
   WrenchIcon,
   type LucideIcon,
 } from "lucide-react";
-import { memo, useEffect, useMemo, useRef } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { Empty, EmptyDescription, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
 import { formatMessageTime, useTimeZone } from "@/lib/time";
 import { cn } from "@/lib/utils";
 import { api } from "../api.ts";
 import { AgentIcon } from "./AgentIcon.tsx";
 import { Markdown } from "./Markdown.tsx";
+import { PromptCard } from "./PromptCard.tsx";
 import { useStickToBottom } from "./useStickToBottom.ts";
 
 /** 只渲染最近这么多条，长会话也不卡。 */
@@ -75,6 +79,11 @@ export function Bubbles(props: {
   conversationId: string | null;
   agent: AgentKind;
   status: Session["status"];
+  /** 终端 agent 才有：正在做什么、需要选择的提示（来自 /live）。 */
+  paneId?: string;
+  activity?: Activity | null;
+  prompt?: ScreenPrompt | null;
+  onLiveRefresh?: () => void;
 }) {
   const blocks = useMemo(() => toBlocks(props.entries), [props.entries]);
   // 第一次拿到对话之后新出现的消息淡入上浮；刚打开时已有的那一大批不动
@@ -85,7 +94,7 @@ export function Bubbles(props: {
     seen.current = new Set(blocks.map((b) => (b.kind === "user" ? b.entry.id : b.id)));
   }, [blocks]);
   const working = props.status === "working";
-  const { ref, atBottom, scrollToBottom } = useStickToBottom<HTMLDivElement>([blocks, working]);
+  const { ref, atBottom, scrollToBottom } = useStickToBottom<HTMLDivElement>([blocks, working, props.prompt?.fingerprint]);
 
   if (!props.conversationId) {
     return (
@@ -119,7 +128,8 @@ export function Bubbles(props: {
               </div>
             ),
           )}
-          {working && <Thinking agent={props.agent} />}
+          {working && <Thinking agent={props.agent} activity={props.activity ?? null} />}
+          {props.prompt && props.paneId && <PromptCard paneId={props.paneId} prompt={props.prompt} onAnswered={() => props.onLiveRefresh?.()} />}
         </div>
       </div>
       {!atBottom && (
@@ -204,17 +214,20 @@ function AssistantTurn({ agent, time, parts }: { agent: AgentKind; time?: string
   );
 }
 
-function Thinking({ agent }: { agent: AgentKind }) {
+function Thinking({ agent, activity }: { agent: AgentKind; activity: Activity | null }) {
   return (
     <div className="flex items-center gap-3">
       <AgentAvatar agent={agent} />
-      <div className="flex items-center gap-1.5 text-sm text-muted-foreground">
-        工作中
-        <span className="flex gap-1">
-          {[0, 150, 300].map((d) => (
-            <span key={d} className="size-1 animate-bounce rounded-full bg-muted-foreground" style={{ animationDelay: `${d}ms` }} />
-          ))}
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-sm text-muted-foreground">
+        <span className="flex items-center gap-1.5">
+          {activity ? activity.label.replace(/…$/, "") : "工作中"}
+          <span className="flex gap-1">
+            {[0, 150, 300].map((d) => (
+              <span key={d} className="size-1 animate-bounce rounded-full bg-muted-foreground" style={{ animationDelay: `${d}ms` }} />
+            ))}
+          </span>
         </span>
+        {activity?.detail && <span className="text-xs tabular-nums opacity-80">{activity.detail}</span>}
       </div>
     </div>
   );
@@ -235,19 +248,74 @@ function toolIcon(name: string): LucideIcon {
 
 function ToolRow({ tool }: { tool: ToolEntry }) {
   const Icon = toolIcon(tool.name);
+  const r = tool.result;
+  const hasText = !!r && r.text.trim() !== "";
+  // 失败的输出默认展开，成功的折叠起来（看需要再点开）
+  const [open, setOpen] = useState(!!r?.isError);
   return (
-    <div className="flex min-w-0 items-center gap-2">
-      <Icon className="size-3.5 shrink-0" />
-      <span className="shrink-0 font-medium text-foreground/80">{tool.name}</span>
-      <span className="min-w-0 flex-1 truncate font-mono text-[12px]">{tool.summary}</span>
+    <div className="flex min-w-0 flex-col gap-1.5">
+      <button
+        type="button"
+        disabled={!hasText}
+        onClick={() => setOpen((o) => !o)}
+        className={cn("flex min-w-0 items-center gap-2 text-left", hasText && "cursor-pointer hover:text-foreground")}
+        aria-expanded={hasText ? open : undefined}
+      >
+        <Icon className="size-3.5 shrink-0" />
+        <span className="shrink-0 font-medium text-foreground/80">{tool.name}</span>
+        <span className="min-w-0 flex-1 truncate font-mono text-[12px]">{tool.summary}</span>
+        {r?.isError && <span className="shrink-0 rounded bg-destructive/15 px-1.5 text-[11px] text-destructive">失败</span>}
+        {hasText && <ChevronRightIcon className={cn("size-3 shrink-0 transition-transform", open && "rotate-90")} />}
+      </button>
+      {hasText && open && (
+        <pre
+          className={cn(
+            "max-h-64 overflow-auto rounded-md bg-background/60 px-2.5 py-2 font-mono text-[11.5px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]",
+            r!.isError ? "text-destructive" : "text-foreground/80",
+          )}
+        >
+          {r!.text}
+        </pre>
+      )}
+      {r?.images?.map((src) => <InlineImage key={src} src={src} />)}
     </div>
   );
 }
 
-/** 工具调用全部内联显示（与 Claude Code 终端里一致），不做折叠。 */
+/** AI 产出的图片（工具结果里的截图等）：内联显示，点击放大。 */
+function InlineImage({ src }: { src: string }) {
+  const [open, setOpen] = useState(false);
+  const [failed, setFailed] = useState(false);
+  if (failed) {
+    return (
+      <div className="flex items-center gap-2 text-xs text-muted-foreground">
+        <ImageOffIcon className="size-3.5" />
+        图片已不在缓存里
+      </div>
+    );
+  }
+  return (
+    <>
+      <button type="button" onClick={() => setOpen(true)} className="self-start overflow-hidden rounded-lg border bg-muted/40" aria-label="放大查看图片">
+        <img src={src} alt="" loading="lazy" onError={() => setFailed(true)} className="max-h-72 max-w-full cursor-zoom-in object-contain" />
+      </button>
+      <Dialog open={open} onOpenChange={setOpen}>
+        <DialogContent className="max-w-[min(96vw,1400px)] gap-2 p-2 sm:max-w-[min(96vw,1400px)]">
+          <DialogTitle className="sr-only">图片</DialogTitle>
+          <DialogDescription className="sr-only">放大查看 AI 产出的图片</DialogDescription>
+          <a href={src} target="_blank" rel="noreferrer" title="在新标签页打开原图">
+            <img src={src} alt="" className="max-h-[85vh] w-full rounded-md object-contain" />
+          </a>
+        </DialogContent>
+      </Dialog>
+    </>
+  );
+}
+
+/** 工具调用全部内联显示（与 Claude Code 终端里一致），输出和图片跟在各自的调用下面。 */
 function ToolGroup({ tools }: { tools: ToolEntry[] }) {
   return (
-    <div className="flex flex-col gap-1 rounded-lg border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
+    <div className="flex flex-col gap-1.5 rounded-lg border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
       {tools.map((t) => (
         <ToolRow key={t.id} tool={t} />
       ))}
