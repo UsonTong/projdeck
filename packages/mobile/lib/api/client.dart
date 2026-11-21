@@ -127,7 +127,10 @@ class Api {
   Future<void> prompt(String paneId, String text, List<String> files) => post('${pane(paneId)}/prompt', {'text': text, 'files': files});
   Future<void> keys(String paneId, List<String> keys) => post('${pane(paneId)}/keys', {'keys': keys});
   Future<void> cancel(String paneId) => post('${pane(paneId)}/cancel');
-  Future<LiveState> live(String paneId) async => LiveState.fromJson(await get('${pane(paneId)}/live') as Map<String, dynamic>);
+  Future<LiveState> live(String paneId, {bool probe = false}) async =>
+      LiveState.fromJson(await get('${pane(paneId)}/live${probe ? '?probe=1' : ''}') as Map<String, dynamic>);
+  Future<List<SlashCommand>> commands(String paneId) async =>
+      [for (final c in ((await get('${pane(paneId)}/commands'))['commands'] as List)) SlashCommand.fromJson(c as Map<String, dynamic>)];
   Future<void> choose(String paneId, List<int> picks, String fingerprint) => post('${pane(paneId)}/choose', {'picks': picks, 'fingerprint': fingerprint});
 
   /// 在原终端里重启 agent 并接上原对话（换了 CC Switch 供应商后用）。

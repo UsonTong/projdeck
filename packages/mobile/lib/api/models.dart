@@ -280,15 +280,30 @@ class ScreenPrompt {
 class LiveState {
   final String? activity; // 例如「Clauding… 12s · ↓ 300 tokens」
   final ScreenPrompt? prompt;
-  const LiveState(this.activity, this.prompt);
+
+  /// 终端里开着一个信息面板（/cost、/status…）：screenText 是它的文字。
+  final bool needsTerminal;
+  final String? screenText;
+  const LiveState(this.activity, this.prompt, [this.needsTerminal = false, this.screenText]);
   static const empty = LiveState(null, null);
   factory LiveState.fromJson(Map<String, dynamic> j) {
     final a = j['activity'];
     return LiveState(
       a is Map ? '${a['label']}  ${a['detail'] ?? ''}'.trim() : null,
       j['prompt'] is Map ? ScreenPrompt.fromJson(j['prompt'] as Map<String, dynamic>) : null,
+      j['needsTerminal'] == true,
+      j['screenText'] as String?,
     );
   }
+}
+
+/// 输入框里敲 `/` 时的命令列表项（name 不含开头的 `/`）。
+class SlashCommand {
+  final String name;
+  final String description;
+  final String source;
+  const SlashCommand(this.name, this.description, this.source);
+  SlashCommand.fromJson(Map<String, dynamic> j) : name = '${j['name']}', description = '${j['description'] ?? ''}', source = '${j['source'] ?? ''}';
 }
 
 class UserEntry extends TranscriptEntry {

@@ -10,6 +10,7 @@ import '../api/client.dart';
 import '../api/models.dart';
 import '../native.dart';
 import '../widgets/attach.dart';
+import '../slash.dart';
 import '../widgets/chat_extras.dart';
 import '../widgets/image_viewer.dart';
 import '../widgets/harness_chat.dart';
@@ -368,6 +369,8 @@ class _ChatViewState extends State<ChatView> {
     // 先显示其他设备（或上次）留下的草稿
     _input.text = _app.drafts[widget.session.paneId] ?? '';
     _poll = Timer.periodic(const Duration(milliseconds: 1500), (_) => _refreshLive());
+    _input.addListener(_onInput);
+    _loadCommands();
   }
 
   // 终端类智能体工作中或等待处理时：轮询正在做什么、需要选择什么（串行，不堆积）
@@ -375,8 +378,34 @@ class _ChatViewState extends State<ChatView> {
   LiveState _live = LiveState.empty;
   bool _liveBusy = false;
 
+  // 发过斜杠命令后一小段时间，主动读终端画面（菜单可能已弹出，但会话状态不是「等待」）
+  DateTime _probeUntil = DateTime.fromMillisecondsSinceEpoch(0);
+  bool get _probing => DateTime.now().isBefore(_probeUntil);
+  void _startProbe() => _probeUntil = DateTime.now().add(const Duration(seconds: 15));
+
+  // 斜杠命令列表（只有 Claude / Codex 有），缓存 1 分钟
+  List<SlashCommand> _commands = const [];
+  DateTime _commandsAt = DateTime.fromMillisecondsSinceEpoch(0);
+  bool get _slashAgent => const {SessionKind.claude, SessionKind.codex}.contains(widget.session.kind) && !widget.session.isExternal;
+
+  Future<void> _loadCommands() async {
+    if (!_slashAgent || DateTime.now().difference(_commandsAt) < const Duration(minutes: 1)) return;
+    _commandsAt = DateTime.now();
+    try {
+      final list = await _app.api.commands(widget.session.paneId);
+      if (mounted) setState(() => _commands = list);
+    } catch (_) {
+      // 取不到就不弹列表，不影响输入
+    }
+  }
+
+  List<SlashCommand> get _slashItems {
+    final q = slashQuery(_input.text);
+    return q == null || !_slashAgent ? const [] : filterCommands(_commands, q);
+  }
+
   bool get _terminalAgent => const {SessionKind.claude, SessionKind.codex, SessionKind.pi, SessionKind.agy}.contains(widget.session.kind) && !widget.session.isExternal;
-  bool get _liveActive => _terminalAgent && (widget.session.status == SessionStatus.working || widget.session.status == SessionStatus.blocked);
+  bool get _liveActive => _terminalAgent && (widget.session.status == SessionStatus.working || widget.session.status == SessionStatus.blocked || _probing);
 
   Future<void> _refreshLive() async {
     if (!_liveActive) {
@@ -386,7 +415,10 @@ class _ChatViewState extends State<ChatView> {
     if (_liveBusy) return;
     _liveBusy = true;
     try {
-      final next = await _app.api.live(widget.session.paneId);
+      final probing = _probing;
+      final next = await _app.api.live(widget.session.paneId, probe: probing);
+      // 菜单 / 面板还开着就继续读，直到它被关掉
+      if (probing && (next.prompt != null || next.needsTerminal)) _startProbe();
       if (mounted && _liveActive) setState(() => _live = next);
     } catch (_) {
       // 读不到就保持上一次的状态
@@ -404,6 +436,17 @@ class _ChatViewState extends State<ChatView> {
     await _refreshLive();
   }
 
+  Future<void> _closePanel() async {
+    try {
+      await _app.api.keys(widget.session.paneId, ['esc']);
+    } catch (e) {
+      if (mounted) toast(context, e.toString());
+    }
+    _probeUntil = DateTime.fromMillisecondsSinceEpoch(0);
+    if (mounted) setState(() => _live = LiveState.empty);
+    await _refreshLive();
+  }
+
   Future<void> _cancelPrompt() async {
     try {
       await _app.api.keys(widget.session.paneId, ['esc']);
@@ -413,8 +456,14 @@ class _ChatViewState extends State<ChatView> {
     await _refreshLive();
   }
 
+  void _onInput() {
+    if (slashQuery(_input.text) != null) _loadCommands();
+    setState(() {}); // 命令列表随输入过滤
+  }
+
   @override
   void dispose() {
+    _input.removeListener(_onInput);
     _poll?.cancel();
     _focus.dispose();
     _app.unwatch(widget.session.paneId);
@@ -439,7 +488,9 @@ class _ChatViewState extends State<ChatView> {
     final files = [for (final a in _attachments) ?a.uploaded?.path];
     if ((text.isEmpty && files.isEmpty) || _sending || _uploading || _generating || _cancelling || !widget.session.supportsChat) return;
     setState(() => _sending = true);
+    final slash = _slashAgent && isSlashCommand(text);
     final ok = await run(context, () => _app.api.prompt(widget.session.paneId, text, files).then((_) => true));
+    if (ok == true && slash) _startProbe();
     if (!mounted) return;
     setState(() => _sending = false);
     if (ok == true) {
@@ -508,6 +559,12 @@ class _ChatViewState extends State<ChatView> {
               ),
             ),
           )
+        else if (_liveActive && _live.needsTerminal && _live.screenText != null)
+          TerminalPanel(
+            text: _live.screenText!,
+            onTerminal: widget.onTerminal,
+            onClose: _closePanel,
+          )
         else if (_liveActive && _live.activity != null && widget.session.status == SessionStatus.working)
           ActivityLine(text: _live.activity!),
         if (widget.session.status == SessionStatus.blocked && widget.onTerminal != null && !(_terminalAgent && _live.prompt != null))
@@ -542,6 +599,15 @@ class _ChatViewState extends State<ChatView> {
           child: Column(
             mainAxisSize: MainAxisSize.min,
             children: [
+              if (_slashItems.isNotEmpty)
+                SlashMenu(
+                  items: _slashItems,
+                  onPick: (c) {
+                    final t = '/${c.name} ';
+                    _input.value = TextEditingValue(text: t, selection: TextSelection.collapsed(offset: t.length));
+                    _app.setDraft(widget.session.paneId, t);
+                  },
+                ),
               if (_attachments.isNotEmpty)
                 SizedBox(
                   height: 72,

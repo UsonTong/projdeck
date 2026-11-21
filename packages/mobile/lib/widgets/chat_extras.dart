@@ -301,3 +301,107 @@ class ActivityLine extends StatelessWidget {
     );
   }
 }
+
+/// 输入框上方的斜杠命令列表：点一下填进输入框。
+class SlashMenu extends StatelessWidget {
+  final List<SlashCommand> items;
+  final void Function(SlashCommand) onPick;
+  const SlashMenu({super.key, required this.items, required this.onPick});
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    return Container(
+      key: const Key('slash-menu'),
+      constraints: const BoxConstraints(maxHeight: 240),
+      margin: const EdgeInsets.fromLTRB(8, 0, 8, 6),
+      decoration: BoxDecoration(
+        color: p.popover,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: p.border),
+      ),
+      child: ListView.builder(
+        shrinkWrap: true,
+        padding: const EdgeInsets.symmetric(vertical: 4),
+        itemCount: items.length,
+        itemBuilder: (context, i) {
+          final c = items[i];
+          return InkWell(
+            key: Key('slash-${c.name}'),
+            onTap: () => onPick(c),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.baseline,
+                textBaseline: TextBaseline.alphabetic,
+                children: [
+                  Text('/${c.name}', style: const TextStyle(fontFamily: mono, fontSize: 13.5)),
+                  const SizedBox(width: 8),
+                  Expanded(child: Text(c.description, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: p.mutedFg))),
+                  const SizedBox(width: 6),
+                  Text(c.source, style: TextStyle(fontSize: 10, color: p.mutedFg.withValues(alpha: 0.7))),
+                ],
+              ),
+            ),
+          );
+        },
+      ),
+    );
+  }
+}
+
+/// 终端里打开了一个信息面板（/cost、/status…）：直接显示文字，「关闭面板」相当于按 Esc。
+class TerminalPanel extends StatefulWidget {
+  final String text;
+  final Future<void> Function() onClose;
+  final VoidCallback? onTerminal;
+  const TerminalPanel({super.key, required this.text, required this.onClose, this.onTerminal});
+
+  @override
+  State<TerminalPanel> createState() => _TerminalPanelState();
+}
+
+class _TerminalPanelState extends State<TerminalPanel> {
+  bool _busy = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    return Container(
+      key: const Key('terminal-panel'),
+      width: double.infinity,
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+      decoration: BoxDecoration(color: p.muted.withValues(alpha: 0.5), border: Border(top: BorderSide(color: p.border))),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          ConstrainedBox(
+            constraints: const BoxConstraints(maxHeight: 180),
+            child: SingleChildScrollView(child: SelectableText(widget.text, style: TextStyle(fontSize: 12, height: 1.4, fontFamily: mono, color: p.fg.withValues(alpha: 0.9)))),
+          ),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              if (widget.onTerminal != null) TextButton(onPressed: widget.onTerminal, child: const Text('去终端')),
+              OutlinedButton(
+                key: const Key('panel-close'),
+                onPressed: _busy
+                    ? null
+                    : () async {
+                        setState(() => _busy = true);
+                        try {
+                          await widget.onClose();
+                        } finally {
+                          if (mounted) setState(() => _busy = false);
+                        }
+                      },
+                child: const Text('关闭面板'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
