@@ -20,6 +20,7 @@ import { cn } from "@/lib/utils";
 import { patchRenderer } from "@/lib/ghosttyRender";
 import { attachTouch, type SelectionGeometry } from "@/lib/ghosttyTouch";
 import { isTouchDevice } from "@/lib/swipe";
+import { writeKeepingScroll } from "@/lib/terminalScroll";
 
 /**
  * WASM 只需初始化一次。同时等待字体加载完成：终端画在 canvas 上，字体晚到不会触发重绘，
@@ -265,7 +266,11 @@ export const GhosttyTerminal = forwardRef<TerminalHandle, Props>(function Ghostt
         return false;
       });
 
-      term.onData(input);
+      // 自己敲键盘就回到底部；程序输出则不会把你从历史里拉回来（见 writeKeepingScroll）
+      term.onData((d) => {
+        term.scrollToBottom();
+        input(d);
+      });
       term.onResize(({ cols, rows }) => {
         const ws = wsRef.current;
         if (ws?.readyState === WebSocket.OPEN) ws.send(JSON.stringify({ t: "r", c: cols, r: rows }));
@@ -364,10 +369,11 @@ export const GhosttyTerminal = forwardRef<TerminalHandle, Props>(function Ghostt
         if (firstChunk) {
           firstChunk = false;
           term.reset();
+          term.scrollToBottom();
           // 等这一段画到画布上（下一帧）再显示
           requestAnimationFrame(() => requestAnimationFrame(() => setPainted(true)));
         }
-        term.write(new Uint8Array(ev.data));
+        writeKeepingScroll(term, new Uint8Array(ev.data));
         return;
       }
       const msg = JSON.parse(String(ev.data)) as
