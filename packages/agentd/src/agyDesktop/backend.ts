@@ -39,6 +39,9 @@ const defaultSpawner: AcpSpawner = () =>
     stdio: ["pipe", "pipe", "pipe"],
   }) as ChildProcessWithoutNullStreams;
 
+/** 自动重试 ACP 的最长间隔。 */
+const MAX_RETRY_MS = 5 * 60_000;
+
 const ACP_AUTH_HINT = "Antigravity ACP 未授权，请在本机终端执行一次 agy acp --app-data-dir antigravity --login（当前为只读模式）";
 
 /**
@@ -59,11 +62,21 @@ export class AgyDesktopBackend {
   private loadedSessions = new Set<string>();
   private readonly activePrompts = new Set<string>();
   private readonly freshSessions = new Map<string, AgyDesktopSession>();
+  /**
+   * 连不上 ACP 时自动重试：一次超时（例如 agentd 启动时电脑正忙）不能让所有会话一直卡在只读，
+   * 以前只能手动「重新检测」。间隔从 retryMs 起逐次翻倍，最长 MAX_RETRY_MS；连上后复位。
+   */
+  private readonly retryMs: number;
+  private retryDelay: number;
+  private retryTimer: NodeJS.Timeout | undefined;
+  private closed = false;
   onChange?: () => void;
 
-  constructor(options?: { geminiDir?: string; spawnAcp?: AcpSpawner }) {
+  constructor(options?: { geminiDir?: string; spawnAcp?: AcpSpawner; retryMs?: number }) {
     this.geminiDir = options?.geminiDir ?? join(homedir(), ".gemini");
     this.spawnAcp = options?.spawnAcp ?? defaultSpawner;
+    this.retryMs = options?.retryMs ?? 15_000;
+    this.retryDelay = this.retryMs;
   }
 
   installed(): boolean {
@@ -85,6 +98,7 @@ export class AgyDesktopBackend {
   async recheck(): Promise<AgyDesktopStatus> {
     this.resetProc();
     this.acpError = undefined;
+    this.retryDelay = this.retryMs;
     if (this.installed()) await this.ensureReady();
     return this.status();
   }
@@ -186,7 +200,22 @@ export class AgyDesktopBackend {
   }
 
   close(): void {
+    this.closed = true;
+    clearTimeout(this.retryTimer);
+    this.retryTimer = undefined;
     this.resetProc();
+  }
+
+  private scheduleRetry(): void {
+    if (this.closed || this.retryTimer) return;
+    this.retryTimer = setTimeout(() => {
+      this.retryTimer = undefined;
+      if (this.closed || this.acpReady) return;
+      // 成功时 onChange 让总览马上刷新（会话不再只读）；失败会在 ensureReady 里排下一次
+      void this.ensureReady().then((ok) => ok && this.onChange?.());
+    }, this.retryDelay);
+    this.retryTimer.unref?.();
+    this.retryDelay = Math.min(this.retryDelay * 2, MAX_RETRY_MS);
   }
 
   private resetProc(): void {
@@ -214,12 +243,16 @@ export class AgyDesktopBackend {
         await this.rpc("session/list", {});
         this.acpReady = true;
         this.acpError = undefined;
+        this.retryDelay = this.retryMs;
+        clearTimeout(this.retryTimer);
+        this.retryTimer = undefined;
         return true;
       } catch (err) {
         const msg = (err as Error).message || String(err);
         this.acpReady = false;
         this.acpError = /auth/i.test(msg) ? ACP_AUTH_HINT : msg;
         this.resetProcKeepingStatus();
+        this.scheduleRetry();
         return false;
       } finally {
         this.readyPromise = null;

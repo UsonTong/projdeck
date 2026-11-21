@@ -141,3 +141,41 @@ test("AgyDesktopBackend 授权后支持新建、续聊（含图片）与取消",
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("AgyDesktopBackend 一次连不上后自动重试，恢复后不再只读", async () => {
+  const dir = setupTempDesktop();
+  let attempts = 0;
+  try {
+    const backend = new AgyDesktopBackend({
+      geminiDir: dir,
+      retryMs: 20,
+      spawnAcp: () => {
+        attempts++;
+        const failing = attempts === 1;
+        return new FakeAcpProcess((req, reply) => {
+          if (req.method === "initialize") reply({ jsonrpc: "2.0", id: req.id, result: { protocolVersion: 1 } });
+          else if (req.method === "session/list") {
+            if (failing) reply({ jsonrpc: "2.0", id: req.id, error: { code: -32000, message: "Antigravity ACP session/list 超时" } });
+            else reply({ jsonrpc: "2.0", id: req.id, result: { sessions: [] } });
+          }
+        });
+      },
+    });
+    let changed = 0;
+    backend.onChange = () => changed++;
+
+    const st = await backend.recheck();
+    assert.equal(st.acpReady, false);
+    assert.match(st.error ?? "", /超时/);
+
+    const deadline = Date.now() + 2000;
+    while (!backend.status().acpReady && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10));
+    assert.equal(backend.status().acpReady, true);
+    assert.equal(backend.status().error, undefined);
+    assert.ok(changed >= 1, "总览要刷新，App 才会重新显示输入框");
+    assert.equal(attempts, 2);
+    backend.close();
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
