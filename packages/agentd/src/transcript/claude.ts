@@ -64,6 +64,14 @@ function resultText(content: string | ContentBlock[] | undefined): string {
   return t.length > RESULT_TEXT_MAX ? `${t.slice(0, RESULT_TEXT_MAX)}\n…（共 ${t.length} 字符，已截断）` : t;
 }
 
+/**
+ * 系统自动塞进用户消息里的 <system-reminder>（目标检查、后台通知等）不是用户写的，不该显示成一大段气泡。
+ * 整条消息都是提醒就没有条目；夹在真正的用户文字里的只去掉提醒部分。没有结束标签的，从开始标签删到末尾。
+ */
+export function stripSystemReminders(text: string): string {
+  return text.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, "").replace(/<system-reminder>[\s\S]*$/, "");
+}
+
 const IMAGE_SOURCE = /^\[Image: source: (.+)\]$/;
 const COMMAND_RECORD = /^<command-name>\s*(\/?[^<\s]+)\s*<\/command-name>/;
 const COMMAND_ARGS = /<command-args>([\s\S]*?)<\/command-args>/;
@@ -101,11 +109,12 @@ export function parseClaudeRecords(records: unknown[], ctx: ClaudeParseContext =
         ctx.calls.set(b.tool_use_id, updated);
         entries.push(updated);
       });
-      const text = blocks
-        .filter((b): b is Extract<ContentBlock, { type: "text" }> => b.type === "text")
-        .map((b) => b.text)
-        .join("\n")
-        .trim();
+      const text = stripSystemReminders(
+        blocks
+          .filter((b): b is Extract<ContentBlock, { type: "text" }> => b.type === "text")
+          .map((b) => b.text)
+          .join("\n"),
+      ).trim();
       if (!text) continue; // 纯 tool_result
 
       if (r.isMeta) {

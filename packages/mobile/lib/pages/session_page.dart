@@ -529,7 +529,12 @@ class _ChatViewState extends State<ChatView> {
                   reverse: true,
                   padding: const EdgeInsets.fromLTRB(12, 12, 12, 8),
                   itemCount: entries.length,
-                  itemBuilder: (context, i) => _Bubble(entry: entries[entries.length - 1 - i], projectId: widget.projectId),
+                  itemBuilder: (context, i) {
+                    final idx = entries.length - 1 - i;
+                    // 连续的助手文字只在第一条显示头像
+                    final first = idx == 0 || entries[idx - 1] is! AssistantEntry;
+                    return _Bubble(entry: entries[idx], projectId: widget.projectId, kind: widget.session.kind, showAvatar: first);
+                  },
                 ),
         ),
         if (widget.session.isHarness && (app.overview?.harness?.online == false || widget.session.status == SessionStatus.blocked))
@@ -776,7 +781,9 @@ class _AttachmentChip extends StatelessWidget {
 class _Bubble extends StatelessWidget {
   final TranscriptEntry entry;
   final String? projectId;
-  const _Bubble({required this.entry, required this.projectId});
+  final SessionKind kind;
+  final bool showAvatar;
+  const _Bubble({required this.entry, required this.projectId, required this.kind, this.showAvatar = true});
 
   @override
   Widget build(BuildContext context) {
@@ -785,10 +792,15 @@ class _Bubble extends StatelessWidget {
     switch (e) {
       case UserEntry():
         final app = AppScope.read(context);
-        return Align(
-          alignment: Alignment.centerRight,
-          child: Container(
-            margin: const EdgeInsets.only(left: 48, top: 6, bottom: 6),
+        return Padding(
+          padding: const EdgeInsets.only(top: 6, bottom: 6),
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisAlignment: MainAxisAlignment.end,
+            children: [
+              Flexible(
+                child: Container(
+                  margin: const EdgeInsets.only(left: 36),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.end,
               children: [
@@ -836,12 +848,30 @@ class _Bubble extends StatelessWidget {
                   ),
               ],
             ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Container(
+                key: const Key('user-avatar'),
+                width: 28,
+                height: 28,
+                decoration: BoxDecoration(color: p.secondary, shape: BoxShape.circle, border: Border.all(color: p.border)),
+                child: Icon(Icons.person_rounded, size: 17, color: p.mutedFg),
+              ),
+            ],
           ),
         );
       case AssistantEntry():
+        final avatar = showAvatar ? AgentIcon(key: const Key('assistant-avatar'), kind: kind, size: 28) : const SizedBox(width: 28);
         return Padding(
           padding: const EdgeInsets.symmetric(vertical: 6),
-          child: MarkdownBody(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              avatar,
+              const SizedBox(width: 8),
+              Expanded(
+                child: MarkdownBody(
             data: e.text,
             selectable: true,
             styleSheet: MarkdownStyleSheet.fromTheme(Theme.of(context)).copyWith(
@@ -858,6 +888,9 @@ class _Bubble extends StatelessWidget {
               ),
               tableBorder: TableBorder.all(color: p.border),
             ),
+          ),
+              ),
+            ],
           ),
         );
       case ToolEntry():

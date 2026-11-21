@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { parseClaudeRecords, type ClaudeParseContext } from "./claude.ts";
+import { parseClaudeRecords, stripSystemReminders, type ClaudeParseContext } from "./claude.ts";
 
 const assistant = (uuid: string, blocks: unknown[]) => ({ type: "assistant", uuid, timestamp: "2026-11-21T10:00:00Z", message: { role: "assistant", content: blocks } });
 const user = (uuid: string, blocks: unknown[]) => ({ type: "user", uuid, timestamp: "2026-11-21T10:00:05Z", message: { role: "user", content: blocks } });
@@ -106,4 +106,14 @@ test("空的命令输出不产生条目；stderr 标为错误；没有命令名�
   const e = out[0]!;
   assert.equal(e.kind === "tool" && e.name, "命令输出");
   assert.equal(e.kind === "tool" && e.result?.isError, true);
+});
+
+test("系统提醒不显示成用户气泡；夹在用户文字里的只去掉提醒部分", () => {
+  const only = parseClaudeRecords([user("u1", [{ type: "text", text: "<system-reminder>\n[SYSTEM NOTIFICATION] Goal check-in…\n</system-reminder>" }])]);
+  assert.equal(only.length, 0);
+  const mixed = parseClaudeRecords([user("u2", [{ type: "text", text: "帮我看看这个\n<system-reminder>附带的提醒</system-reminder>" }])]);
+  assert.equal(mixed.length, 1);
+  assert.equal(mixed[0]!.kind === "user" && mixed[0]!.text, "帮我看看这个");
+  assert.equal(stripSystemReminders("a<system-reminder>x</system-reminder>b<system-reminder>y</system-reminder>c"), "abc");
+  assert.equal(stripSystemReminders("前文<system-reminder>没有结束标签"), "前文");
 });
