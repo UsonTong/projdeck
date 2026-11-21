@@ -1,9 +1,12 @@
-import { ArrowLeftIcon, ExternalLinkIcon, RotateCwIcon } from "lucide-react";
+import { ArrowLeftIcon, ExternalLinkIcon, MonitorIcon, RotateCwIcon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
-import { useLive } from "../live.ts";
+import { useLive, useWide } from "../live.ts";
+import { useScreen } from "@/lib/remoteScreen.ts";
+import { RemoteAssistDialog } from "./RemoteAssistButton.tsx";
+import { RemoteScreen } from "./RemoteScreen.tsx";
 import { openSession } from "../router.ts";
 import { HarnessSettings } from "./HarnessSettings.tsx";
 
@@ -14,7 +17,12 @@ import { HarnessSettings } from "./HarnessSettings.tsx";
  */
 export function HarnessPage({ sessionId, active = true }: { sessionId?: string; active?: boolean }) {
   const live = useLive();
+  const wide = useWide();
   const overview = live.overview;
+  // 远程协助：和 Claude 对话一样，画面挂在对话旁边，AI 用 remote-ops 的工具操作
+  const paneId = sessionId ? `harness:${sessionId}` : "";
+  const screen = useScreen(paneId);
+  const [assistOpen, setAssistOpen] = useState(false);
   const frame = useRef<HTMLIFrameElement>(null);
   const target = useRef(sessionId);
   target.current = sessionId;
@@ -105,6 +113,9 @@ export function HarnessPage({ sessionId, active = true }: { sessionId?: string; 
       <header className="flex shrink-0 items-center gap-2 border-b px-2 pt-[calc(0.4rem+env(safe-area-inset-top))] pb-1.5">
         <Button variant="ghost" size="icon-sm" aria-label="返回 projdeck" onClick={() => openSession(null)}><ArrowLeftIcon /></Button>
         <span className="min-w-0 flex-1 truncate text-sm font-medium">{selected?.title ?? "DeepSeek Harness"}</span>
+        {sessionId && (
+          <Button variant="ghost" size="icon-sm" aria-label="远程协助" title="远程协助：输入客户编号，挂上屏幕并让 AI 可操作" onClick={() => setAssistOpen(true)}><MonitorIcon /></Button>
+        )}
         <Button variant="ghost" size="icon-sm" aria-label="刷新 Harness" onClick={reload}><RotateCwIcon /></Button>
         {ready && (
           <Button variant="ghost" size="icon-sm" aria-label="单独打开 Harness" asChild>
@@ -115,8 +126,18 @@ export function HarnessPage({ sessionId, active = true }: { sessionId?: string; 
       {!ready && everReady && (
         <p role="status" className="shrink-0 border-b px-3 py-1.5 text-xs text-muted-foreground">Harness 连接中断，恢复后自动继续；页面不会重新加载。</p>
       )}
+      <div className={cn("flex min-h-0 flex-1", wide ? "flex-row" : "flex-col")}>
+      {/* 位置固定在第一格：有没有屏幕都不会让下面的 iframe 被重新挂载（会让 DeepSeek 整个重启） */}
+      {screen && paneId && (
+        <RemoteScreen
+          key={paneId}
+          paneId={paneId}
+          screen={screen}
+          className={cn("flex min-h-0 min-w-0 flex-col", wide ? "flex-[3] border-r" : "h-[45%] shrink-0 border-b")}
+        />
+      )}
       {ready || everReady ? (
-        <div className="relative flex min-h-0 flex-1 flex-col">
+        <div className={cn("relative flex min-h-0 min-w-0 flex-1 flex-col", screen && wide && "flex-[2]")}>
           <iframe ref={frame} src={src} onLoad={loaded} title="DeepSeek Harness 原版聊天" allow="clipboard-read; clipboard-write; fullscreen" className="min-h-0 w-full flex-1 border-0 bg-background" />
           <div
             role="status"
@@ -142,6 +163,8 @@ export function HarnessPage({ sessionId, active = true }: { sessionId?: string; 
       ) : (
         <div className="mx-auto w-full max-w-lg p-4"><HarnessSettings /></div>
       )}
+      </div>
+      {paneId && <RemoteAssistDialog paneId={paneId} open={assistOpen} onOpenChange={setAssistOpen} />}
     </div>
   );
 }
