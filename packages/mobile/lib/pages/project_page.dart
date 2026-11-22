@@ -445,6 +445,11 @@ class _OverviewTabState extends State<_OverviewTab> {
     final progress = taskProgress(tasks);
     final servers = widget.doc == null ? <ServerItem>[] : parseServerItems(widget.doc!);
     final recent = tasks.done.reversed.take(4).toList();
+    // 「进行中」里写了的 + 正在工作的对话标题（Claude / Codex 自动生成的概括，去重）：PROJECT.md 没写时靠它知道现在在改什么
+    final doingItems = <TaskItem>[...tasks.doing];
+    for (final s in project.sessions) {
+      if (s.status == SessionStatus.working && !doingItems.any((d) => plain(d.text) == plain(s.title))) doingItems.add(TaskItem(s.title, doing: true));
+    }
     return ListView(
       padding: const EdgeInsets.all(12),
       children: [
@@ -517,14 +522,14 @@ class _OverviewTabState extends State<_OverviewTab> {
             child: Padding(padding: EdgeInsets.all(24), child: CircularProgressIndicator(strokeWidth: 2)),
           )
         else ...[
-          if (tasks.doing.isNotEmpty)
+          if (doingItems.isNotEmpty)
             _InfoCard(
               key: const Key('doing-card'),
               icon: Icons.autorenew_rounded,
-              title: '正在改 ${tasks.doing.length}',
+              title: '正在改',
               onMore: () => widget.onTab(4),
               moreText: '任务',
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [for (final t in tasks.doing) _TaskRow(t)]),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [for (final t in doingItems) _TaskRow(t)]),
             ),
           _InfoCard(
             icon: Icons.checklist_rounded,

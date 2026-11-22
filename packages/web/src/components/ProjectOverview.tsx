@@ -112,6 +112,8 @@ export function OverviewDashboard(props: {
   project: ProjectView;
   doc: { content: string | null; exists: boolean };
   counts: { chats: number; remotes: number; working: number; blocked: number };
+  /** 正在工作的对话的标题（Claude / Codex 自动生成的对话概括）：PROJECT.md 里没写「进行中」时，靠它知道现在在改什么。 */
+  workingTitles?: string[];
   rooms: string[];
   onSettings: () => void;
   onTab: (tab: string) => void;
@@ -123,6 +125,9 @@ export function OverviewDashboard(props: {
   const [showDoc, setShowDoc] = useState(false);
   const tasks = doc.content ? parseTasks(doc.content) : { todo: [], doing: [], done: [] };
   const progress = taskProgress(tasks);
+  // 「进行中」里写了的 + 正在工作的对话标题（去重）
+  const doingItems: TaskItem[] = [...tasks.doing];
+  for (const title of props.workingTitles ?? []) if (!doingItems.some((d) => plain(d.text) === plain(title))) doingItems.push({ text: title, done: false });
   const servers = doc.content ? parseServerItems(doc.content) : [];
   const machines = project.machines ?? [];
   const recent = [...tasks.done].reverse().slice(0, 4);
@@ -152,7 +157,7 @@ export function OverviewDashboard(props: {
         <Spinner className="mx-auto my-6 text-muted-foreground" />
       ) : (
         <div className="grid gap-3 md:grid-cols-2">
-          {tasks.doing.length > 0 && (
+          {doingItems.length > 0 && (
             <Card
               icon={<Spinner />}
               title="正在改"
@@ -164,8 +169,8 @@ export function OverviewDashboard(props: {
               }
             >
               <ul className="flex flex-col gap-2">
-                {tasks.doing.map((t, i) => (
-                  <DoingRow key={`t${i}`} t={t} />
+                {doingItems.map((t, i) => (
+                  <DoingRow key={i} t={t} />
                 ))}
               </ul>
             </Card>

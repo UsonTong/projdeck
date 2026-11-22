@@ -223,10 +223,17 @@ void main() {
   testWidgets('概览：有「正在改」卡片，只列小功能概括，不带谁、日期，也不列对话', (t) async {
     await mount(t, project(), doc: doingMd);
     expect(find.byKey(const Key('doing-card')), findsOneWidget);
-    expect(find.text('正在改 2'), findsOneWidget);
+    expect(find.text('正在改'), findsOneWidget);
     expect(find.textContaining('修登录超时'), findsOneWidget);
     expect(find.textContaining('开始'), findsNothing);
     expect(find.textContaining('对话在工作'), findsNothing);
+    expect(find.textContaining('修登录'), findsWidgets, reason: '正在工作的对话标题也算正在改的事');
+  });
+
+  testWidgets('概览：PROJECT.md 没写进行中，也靠正在工作的对话标题显示「正在改」', (t) async {
+    await mount(t, project());
+    expect(find.byKey(const Key('doing-card')), findsOneWidget);
+    expect(find.text('修登录'), findsOneWidget);
   });
 
   testWidgets('任务栏：进行中单独一组，只给「标记完成」，不能再交给 agent', (t) async {
