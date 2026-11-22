@@ -36,11 +36,7 @@ class TaskItem {
   final String text;
   final bool done;
   final String? date;
-
-  /// 进行中条目末尾「（谁在做，日期 开始）」里的谁和日期。
-  final String? who;
-  final String? since;
-  const TaskItem(this.text, {this.done = false, this.date, this.who, this.since, this.doing = false});
+  const TaskItem(this.text, {this.done = false, this.date, this.doing = false});
   final bool doing;
 }
 
@@ -67,8 +63,8 @@ Tasks parseTasks(String md) {
     if (m == null) continue;
     final body = m.group(1)!;
     if (RegExp(r'^说明[：:]').hasMatch(body) || body.startsWith('（暂无）')) continue;
-    final w = RegExp(r'^(.*?)（([^（）]*?)[，,]\s*(\d{4}-\d{2}-\d{2})\s*开始）$').firstMatch(body);
-    doing.add(w != null ? TaskItem(w.group(1)!, doing: true, who: w.group(2), since: w.group(3)) : TaskItem(body, doing: true));
+    // 旧版本写的条目末尾带「（谁，日期 开始）」，不显示
+    doing.add(TaskItem(body.replaceFirst(RegExp(r'（[^（）]*\d{4}-\d{2}-\d{2} 开始）$'), ''), doing: true));
   }
   for (final line in (extractSection(md, '### 已完成') ?? '').split('\n')) {
     final m = RegExp(r'^\s*[-*]\s+(.*\S)\s*$').firstMatch(line);

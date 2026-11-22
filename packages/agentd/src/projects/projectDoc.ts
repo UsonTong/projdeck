@@ -54,7 +54,7 @@ export const ROOMS_PLACEHOLDER = "（这个项目还没有聊天室。）";
 const TASK_LOG_TEMPLATE = [
   "## 任务记录",
   "",
-  "> 这一节由做事的 agent 维护：开始一件事前先看「待办」；动手时把它从「待办」移到「进行中」（`- [~] 事项（谁在做，日期开始）`）；做完把它从「进行中」移到「已完成」，写清楚做了什么、改了哪些文件、下一步。",
+  "> 这一节由做事的 agent 维护：开始一件事前先看「待办」；动手时把它从「待办」移到「进行中」，用一句话写清楚正在改的小功能（`- [~] 聊天室支持改名`，不用写谁、哪天）；做完把它从「进行中」移到「已完成」，写清楚做了什么、改了哪些文件、下一步。",
   "",
   "### 待办",
   "",
@@ -99,7 +99,7 @@ export const AGENT_RULES = [
   "## 项目约定（由 projdeck 维护，请遵守）",
   "",
   `- 开始工作前先读本目录的 \`${PROJECT_FILE}\`：项目简介、服务器怎么连、聊天室各自的用途、待办和已完成的任务都在里面。`,
-  `- 开始做一件事时，在 \`${PROJECT_FILE}\` 的「任务记录」里把它从「待办」移到「进行中」（\`- [~] 事项（谁在做，日期开始）\`），这样别人打开项目就知道现在在做什么。`,
+  `- 开始做一件事时，在 \`${PROJECT_FILE}\` 的「任务记录」里把它从「待办」移到「进行中」，用一句话写清楚正在改的小功能（\`- [~] 聊天室支持改名\`，不用写谁在做、哪天开始），这样别人打开项目概览一眼就知道现在在改什么。`,
   `- 每做完一件事，把它从「进行中」移到「已完成」，写上日期、做了什么、改了哪些文件、下一步该做什么。`,
   `- 新发现需要做但这次没做的事，追加到「待办」。`,
   `- 改了服务器、部署方式或连接信息，同步更新「服务器与连接」。`,
@@ -274,8 +274,8 @@ function ensureDoingSection(doc: string): string {
   return lines.join("\n");
 }
 
-/** 开始做一条：从待办（没有就算新的）挪到「进行中」，写上谁在做、哪天开始。任务记录不在文档里返回 null。 */
-export function startTask(doc: string, title: string, who: string, date = today()): string | null {
+/** 开始做一条：从待办（没有就算新的）挪到「进行中」（一句话概括正在改的小功能）。任务记录不在文档里返回 null。 */
+export function startTask(doc: string, title: string): string | null {
   const t = clean1(title);
   let text = ensureDoingSection(doc);
   const lines = text.split("\n");
@@ -286,7 +286,7 @@ export function startTask(doc: string, title: string, who: string, date = today(
     lines.splice(at, 1);
     restorePlaceholder(lines, TODO_HEADING);
   }
-  return appendToSection(lines.join("\n"), DOING_HEADING, `- [~] ${t}（${who}，${date} 开始）`);
+  return appendToSection(lines.join("\n"), DOING_HEADING, `- [~] ${t}`);
 }
 
 /** 把进行中（或待办里）标题以 title 开头的第一条标成完成：从原处删掉，加到已完成（`- 日期：标题`，有总结就接在后面）。找不到返回 null。 */
@@ -296,7 +296,7 @@ export function completeTask(doc: string, title: string, summary?: string, date 
   if (!sectionRange(lines, TODO_HEADING)) return null;
   const at = findOpen(lines, t, [DOING_HEADING, TODO_HEADING]);
   if (at < 0) return null;
-  // 进行中的条目带「（谁，日期 开始）」，完成时不要带进已完成
+  // 旧版本写的进行中条目带「（谁，日期 开始）」，完成时不要带进已完成
   const shown = clean1(lines[at]!.replace(/^\s*[-*]\s+(\[[ ~]\]\s+)?/, "")).replace(/（[^（）]*\d{4}-\d{2}-\d{2} 开始）$/, "");
   lines.splice(at, 1);
   restorePlaceholder(lines, DOING_HEADING);
@@ -333,7 +333,7 @@ export function introPrompt(projectName: string, dir: string): string {
   return [
     `你现在在项目「${projectName}」里工作，项目目录是 ${dir}。`,
     `开始任何工作前，先读 ${dir}/${PROJECT_FILE}：项目简介、服务器怎么连、聊天室用途、待办和已完成的任务都在里面。`,
-    "动手时在它的「任务记录」里把这一条从「待办」移到「进行中」（- [~] 事项（谁在做，日期 开始））；做完移到「已完成」，写上日期、做了什么、改了哪些文件、下一步。新发现还没做的事追加到「待办」。不要把密码、密钥写进任何 md 文件。",
+    "动手时在它的「任务记录」里把这一条从「待办」移到「进行中」，用一句话写清楚正在改的小功能（- [~] 聊天室支持改名）；做完移到「已完成」，写上日期、做了什么、改了哪些文件、下一步。新发现还没做的事追加到「待办」。不要把密码、密钥写进任何 md 文件。",
     "读完回复「已读」两个字即可，等我下一步指示。",
   ].join("\n");
 }

@@ -30,9 +30,6 @@ export function countOpenTasks(md: string): number {
 export interface TaskItem {
   text: string;
   done: boolean;
-  /** 进行中条目末尾「（谁在做，日期 开始）」里的谁和日期。 */
-  who?: string;
-  since?: string;
   /** 已完成条目开头的日期（2026-11-16 或 2026-11-20～21），没有就是 undefined。 */
   date?: string;
 }
@@ -55,8 +52,8 @@ export function parseTasks(md: string): { todo: TaskItem[]; doing: TaskItem[]; d
   for (const line of doingSection.split("\n")) {
     const m = /^\s*[-*]\s+(?:\[[ ~xX]\]\s+)?(.*\S)\s*$/.exec(line);
     if (!m || /^说明[：:]/.test(m[1]!) || /^（暂无）/.test(m[1]!)) continue;
-    const w = /^(.*?)（([^（）]*?)[，,]\s*(\d{4}-\d{2}-\d{2})\s*开始）$/.exec(m[1]!);
-    doing.push(w ? { text: w[1]!, done: false, who: w[2]!, since: w[3]! } : { text: m[1]!, done: false });
+    // 旧版本写的条目末尾带「（谁，日期 开始）」，不显示
+    doing.push({ text: m[1]!.replace(/（[^（）]*\d{4}-\d{2}-\d{2} 开始）$/, ""), done: false });
   }
   const doneSection = extractSection(md, "### 已完成") ?? "";
   for (const line of doneSection.split("\n")) {

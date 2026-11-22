@@ -104,7 +104,6 @@ function lastActivity(kind: SessionKind, conversationId: string | null, cwd: str
   }
 }
 
-const KIND_NAMES: Record<string, string> = { claude: "Claude", codex: "Codex", harness: "DeepSeek", agy: "Antigravity" };
 
 export class ProjdeckService {
   private readonly config: Config;
@@ -847,7 +846,7 @@ export class ProjdeckService {
     const { paneId } = await this.startSession(id, kind);
     // 交给 agent 的这一刻起就是「进行中」
     const cur = readFileSync(file, "utf8");
-    const doing = startTask(cur, String(title).trim().slice(0, 200), KIND_NAMES[kind] ?? kind);
+    const doing = startTask(cur, String(title).trim().slice(0, 200));
     if (doing !== null && doing !== cur) writeFileSync(file, doing);
     for (let i = 0; i < 40; i++) {
       const { session } = await this.lookup(paneId);

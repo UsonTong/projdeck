@@ -136,7 +136,6 @@ export function ProjectPage({ projectId, tab }: { projectId: string; tab: string
               doc={doc}
               rooms={rooms}
               counts={{ chats: by("chat").length, remotes: by("remote").length, working: sessions.filter((s) => s.status === "working").length, blocked: sessions.filter((s) => s.status === "blocked").length }}
-              workingSessions={sessions.filter((s) => s.status === "working").map((s) => s.title)}
               onSettings={() => setSettings(true)}
               onTab={(t) => openProject(project.id, t)}
             />
@@ -157,7 +156,6 @@ function Overview({
   doc,
   rooms,
   counts,
-  workingSessions,
   onSettings,
   onTab,
 }: {
@@ -165,7 +163,6 @@ function Overview({
   doc: ReturnType<typeof useProjectDoc>;
   rooms: string[];
   counts: { chats: number; remotes: number; working: number; blocked: number };
-  workingSessions: string[];
   onSettings: () => void;
   onTab: (tab: string) => void;
 }) {
@@ -200,7 +197,7 @@ function Overview({
       </div>
     </div>
   ) : null;
-  return <OverviewDashboard project={project} doc={doc} counts={counts} workingSessions={workingSessions} rooms={rooms} onSettings={onSettings} onTab={onTab} banner={banner} />;
+  return <OverviewDashboard project={project} doc={doc} counts={counts} rooms={rooms} onSettings={onSettings} onTab={onTab} banner={banner} />;
 }
 
 function useStartSession(project: ProjectView) {

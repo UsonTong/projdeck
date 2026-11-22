@@ -335,8 +335,6 @@ class _TaskRow extends StatelessWidget {
                     child: Text(t.date!, style: TextStyle(fontSize: 11, color: p.mutedFg)),
                   ),
                 Text(plain(t.text), maxLines: 3, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13.5, height: 1.4)),
-                if (t.who != null || t.since != null)
-                  Text([?t.who, if (t.since != null) '${t.since} 开始'].join(' · '), style: TextStyle(fontSize: 11.5, color: p.mutedFg)),
               ],
             ),
           ),
@@ -447,10 +445,6 @@ class _OverviewTabState extends State<_OverviewTab> {
     final progress = taskProgress(tasks);
     final servers = widget.doc == null ? <ServerItem>[] : parseServerItems(widget.doc!);
     final recent = tasks.done.reversed.take(4).toList();
-    final workingTitles = [
-      for (final s in project.sessions)
-        if (s.status == SessionStatus.working) s.title,
-    ];
     return ListView(
       padding: const EdgeInsets.all(12),
       children: [
@@ -523,37 +517,14 @@ class _OverviewTabState extends State<_OverviewTab> {
             child: Padding(padding: EdgeInsets.all(24), child: CircularProgressIndicator(strokeWidth: 2)),
           )
         else ...[
-          if (tasks.doing.isNotEmpty || workingTitles.isNotEmpty)
+          if (tasks.doing.isNotEmpty)
             _InfoCard(
               key: const Key('doing-card'),
               icon: Icons.autorenew_rounded,
-              title: '正在进行 ${tasks.doing.length + workingTitles.length}',
+              title: '正在改 ${tasks.doing.length}',
               onMore: () => widget.onTab(4),
               moreText: '任务',
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  for (final t in tasks.doing) _TaskRow(t),
-                  for (final title in workingTitles)
-                    Padding(
-                      padding: const EdgeInsets.only(bottom: 6),
-                      child: Row(
-                        children: [
-                          Icon(Icons.chat_bubble_outline_rounded, size: 16, color: p.mutedFg),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Text(
-                              '对话在工作：$title',
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(fontSize: 13, color: p.mutedFg),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                ],
-              ),
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [for (final t in tasks.doing) _TaskRow(t)]),
             ),
           _InfoCard(
             icon: Icons.checklist_rounded,
@@ -1383,7 +1354,7 @@ class _TasksTab extends StatelessWidget {
           _InfoCard(
             key: const Key('doing-tasks'),
             icon: Icons.autorenew_rounded,
-            title: '进行中 ${tasks.doing.length}',
+            title: '正在改 ${tasks.doing.length}',
             child: Column(children: [for (final t in tasks.doing) _TaskRow(t, trailing: _doingActions(context, t))]),
           ),
         if (tasks.todo.isNotEmpty)

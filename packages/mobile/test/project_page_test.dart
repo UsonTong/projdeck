@@ -212,21 +212,21 @@ const doingMd = '''## 任务记录
 
 void main() {
   overviewTests();
-  test('进行中：解析谁和日期、手写条目也算，计入进度和未完成数', () {
+  test('进行中：一句话概括、旧版的「（谁，日期 开始）」不显示、手写条目也算，计入进度和未完成数', () {
     final t = parseTasks(doingMd);
-    expect(t.doing.map((x) => (x.text, x.who, x.since)), [('修登录超时', 'Claude', '2026-11-22'), ('手写的一条', null, null)]);
+    expect(t.doing.map((x) => x.text), ['修登录超时', '手写的一条']);
     expect(taskProgress(t), (done: 1, total: 4, percent: 25));
     expect(countOpenTasks(doingMd), 3);
     expect(parseTasks('# 没有').doing, isEmpty);
   });
 
-  testWidgets('概览：有「正在进行」卡片（进行中的任务 + 正在工作的对话）', (t) async {
+  testWidgets('概览：有「正在改」卡片，只列小功能概括，不带谁、日期，也不列对话', (t) async {
     await mount(t, project(), doc: doingMd);
     expect(find.byKey(const Key('doing-card')), findsOneWidget);
-    expect(find.text('正在进行 3'), findsOneWidget, reason: '2 条进行中 + 1 个在工作的对话（修登录）');
+    expect(find.text('正在改 2'), findsOneWidget);
     expect(find.textContaining('修登录超时'), findsOneWidget);
-    expect(find.textContaining('Claude · 2026-11-22 开始'), findsOneWidget);
-    expect(find.textContaining('对话在工作：修登录'), findsOneWidget);
+    expect(find.textContaining('开始'), findsNothing);
+    expect(find.textContaining('对话在工作'), findsNothing);
   });
 
   testWidgets('任务栏：进行中单独一组，只给「标记完成」，不能再交给 agent', (t) async {
