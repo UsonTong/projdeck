@@ -24,12 +24,13 @@ import { api } from "../api.ts";
 import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
 import { useLive, useWide } from "../live.ts";
-import { openSession } from "../router.ts";
+import { openProject, openSession } from "../router.ts";
 import { AgentIcon } from "./AgentIcon.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { useStickToBottom } from "./useStickToBottom.ts";
 import { announceRoom, onRoomSelected } from "@/lib/chatChannels.ts";
 import { attachableSessions, defaultAgentName } from "@/lib/chatAttach.ts";
+import { useRoomProjects } from "@/lib/chatRoomProjects.ts";
 
 /** 聊天室里的一条消息（agentchattr 的消息格式）。 */
 interface Msg {
@@ -113,6 +114,9 @@ export function ChatRoomPage() {
   const [sessionQuery, setSessionQuery] = useState("");
   const { overview } = useLive();
   const attachable = attachableSessions(overview, sessionQuery);
+  // 这个房间属于哪个项目：有的话，左上角返回到项目的「聊天室」栏
+  const roomProjectId = useRoomProjects()[room];
+  const roomProject = overview?.projects.find((p) => p.id === roomProjectId);
   const pendingRoom = useRef<string | null>(null);
   const roomRef = useRef(room);
   roomRef.current = room;
@@ -325,10 +329,24 @@ export function ChatRoomPage() {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <header className="flex items-center gap-2 border-b px-2 pt-[calc(0.5rem+env(safe-area-inset-top))] pb-2">
-        {!wide && (
-          <Button variant="ghost" size="icon" aria-label="返回" onClick={() => openSession(null)}>
+        {roomProject ? (
+          <Button
+            variant="ghost"
+            size={wide ? "sm" : "icon"}
+            aria-label={`返回项目 ${roomProject.note || roomProject.name}`}
+            title={`返回项目：${roomProject.note || roomProject.name}`}
+            className={wide ? "max-w-44 gap-1 pr-2 pl-1.5" : undefined}
+            onClick={() => openProject(roomProject.id, "rooms")}
+          >
             <ArrowLeftIcon />
+            {wide && <span className="truncate">{roomProject.note || roomProject.name}</span>}
           </Button>
+        ) : (
+          !wide && (
+            <Button variant="ghost" size="icon" aria-label="返回" onClick={() => openSession(null)}>
+              <ArrowLeftIcon />
+            </Button>
+          )
         )}
         <span className={cn("inline-flex size-8 items-center justify-center rounded-lg bg-primary/10 text-primary ring-1 ring-primary/25", wide && "ml-1")}>
           <MessagesSquareIcon className="size-4" />

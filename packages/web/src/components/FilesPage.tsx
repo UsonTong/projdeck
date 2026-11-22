@@ -3,7 +3,7 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Empty, EmptyContent, EmptyHeader, EmptyTitle } from "@/components/ui/empty";
 import { useLive, useWide } from "../live.ts";
-import { openFiles, openSession } from "../router.ts";
+import { openFiles, openSession, openProject } from "../router.ts";
 import { FileBrowser } from "./FileBrowser.tsx";
 
 /** 项目文件管理器页面（路由 #/f/<projectId>/<路径>）。 */
@@ -32,10 +32,24 @@ export function FilesPage({ projectId, path }: { projectId: string; path: string
     <div className={`flex min-h-0 flex-1 flex-col ${headerHidden ? "pt-[env(safe-area-inset-top)]" : ""}`}>
       {!headerHidden && (
         <header className="flex items-center gap-2 border-b px-2 pt-[calc(0.5rem+env(safe-area-inset-top))] pb-2">
-          {!wide && (
-            <Button variant="ghost" size="icon" aria-label="返回" onClick={() => openSession(null)}>
+          {project ? (
+            <Button
+              variant="ghost"
+              size={wide ? "sm" : "icon"}
+              aria-label={`返回项目 ${project.note || project.name}`}
+              title={`返回项目：${project.note || project.name}`}
+              className={wide ? "max-w-44 gap-1 pr-2 pl-1.5" : undefined}
+              onClick={() => openProject(project.id)}
+            >
               <ArrowLeftIcon />
+              {wide && <span className="truncate">{project.note || project.name}</span>}
             </Button>
+          ) : (
+            !wide && (
+              <Button variant="ghost" size="icon" aria-label="返回" onClick={() => openSession(null)}>
+                <ArrowLeftIcon />
+              </Button>
+            )
           )}
           <span className="ml-1 flex size-8 shrink-0 items-center justify-center rounded-lg bg-muted text-status-working ring-1 ring-border">
             <FolderOpenIcon className="size-4" />

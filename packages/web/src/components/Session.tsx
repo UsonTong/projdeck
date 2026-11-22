@@ -14,7 +14,8 @@ import { useTerminalSizing } from "@/lib/devicePrefs";
 import { navigationOrder, useProjectSort, useUnassignedSort } from "@/lib/sessionOrder";
 import { useSwipeNav } from "@/lib/swipe";
 import { useLive, usePane, useWide } from "../live.ts";
-import { openFiles, openSession } from "../router.ts";
+import { openFiles, openProject, openSession } from "../router.ts";
+import { isRemoteSession } from "@/lib/sessionCategory.ts";
 import { Bubbles } from "./Bubbles.tsx";
 import { useLiveState } from "@/lib/useLiveState.ts";
 import { Composer } from "./Composer.tsx";
@@ -158,12 +159,27 @@ export function SessionPage({ paneId }: { paneId: string }) {
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <header className="flex items-center gap-1.5 border-b px-2 pt-[calc(0.5rem+env(safe-area-inset-top))] pb-2">
-        {!wide && (
-          <Button variant="ghost" size="icon" aria-label="返回" onClick={() => openSession(null)}>
+        {/* 在项目里的会话：返回回到项目页（远程对话回「远程」栏，其余回「对话」栏）；不在项目里的回总览 */}
+        {project ? (
+          <Button
+            variant="ghost"
+            size={wide ? "sm" : "icon"}
+            aria-label={`返回项目 ${project.note || project.name}`}
+            title={`返回项目：${project.note || project.name}`}
+            className={wide ? "max-w-44 gap-1 pr-2 pl-1.5" : undefined}
+            onClick={() => openProject(project.id, isRemoteSession(session) ? "remote" : "chats")}
+          >
             <ArrowLeftIcon />
+            {wide && <span className="truncate">{project.note || project.name}</span>}
           </Button>
+        ) : (
+          !wide && (
+            <Button variant="ghost" size="icon" aria-label="返回" onClick={() => openSession(null)}>
+              <ArrowLeftIcon />
+            </Button>
+          )
         )}
-        <AgentIcon kind={session.kind} status={session.status} className={wide ? "ml-1" : undefined} />
+        <AgentIcon kind={session.kind} status={session.status} className={wide && !project ? "ml-1" : undefined} />
         <div
           className="min-w-0 flex-1 touch-pan-y pl-1"
           style={swipe.dx ? { transform: `translateX(${swipe.dx}px)`, opacity: 1 - Math.min(0.6, Math.abs(swipe.dx) / 200) } : undefined}
