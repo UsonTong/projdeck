@@ -1,5 +1,20 @@
 import { closeSync, fstatSync, openSync, readSync } from "node:fs";
+import type { SessionKind, TranscriptEntry } from "@projdeck/shared";
+import { parseAgyRecords } from "./transcript/agy.ts";
 import { parseClaudeRecords } from "./transcript/claude.ts";
+import { parseCodexRecords } from "./transcript/codex.ts";
+import { parsePiRecords } from "./transcript/pi.ts";
+
+type Parse = (records: unknown[]) => TranscriptEntry[];
+
+/** 能取到「正在改什么」的对话类型（对话记录是 jsonl 文件的几种）。其他（DeepSeek、Agy 桌面版）用对话标题。 */
+const PARSERS: Partial<Record<SessionKind, Parse>> = {
+  claude: (r) => parseClaudeRecords(r),
+  codex: (r) => parseCodexRecords(r, 0),
+  pi: parsePiRecords,
+  agy: parseAgyRecords,
+};
+export const hasFocus = (kind: SessionKind): boolean => kind in PARSERS;
 
 /**
  * 「现在正在改什么」：从对话记录里取用户最近交代的、有实质内容的一句话（不用模型，零成本）。
@@ -32,7 +47,7 @@ export function focusFromPrompt(raw: string): string | null {
   return line.length > MAX_LEN ? `${line.slice(0, MAX_LEN)}…` : line;
 }
 
-function focusFromChunk(buf: Buffer, partialStart: boolean): string | null {
+function focusFromChunk(buf: Buffer, partialStart: boolean, parse: Parse): string | null {
   const lines = buf.toString("utf8").split("\n");
   if (partialStart) lines.shift(); // 第一行可能是被截断的半行
   const records: unknown[] = [];
@@ -44,7 +59,7 @@ function focusFromChunk(buf: Buffer, partialStart: boolean): string | null {
       /* 跳过写了一半的行 */
     }
   }
-  const users = parseClaudeRecords(records).filter((e) => e.kind === "user");
+  const users = parse(records).filter((e) => e.kind === "user");
   for (let i = users.length - 1; i >= 0; i--) {
     const f = focusFromPrompt((users[i] as { text: string }).text);
     if (f) return f;
@@ -59,7 +74,9 @@ function readRange(fd: number, start: number, end: number): Buffer {
 }
 
 /** 从 Claude 对话记录文件末尾往前找最近一条有实质内容的用户消息：先看 512KB，没有再扩大到 4MB、16MB（工作很久的对话末尾全是工具结果）。 */
-export function latestFocus(file: string): string | null {
+export function latestFocus(file: string, kind: SessionKind = "claude"): string | null {
+  const parse = PARSERS[kind];
+  if (!parse) return null;
   let fd: number;
   try {
     fd = openSync(file, "r");
@@ -70,7 +87,7 @@ export function latestFocus(file: string): string | null {
     const { size } = fstatSync(fd);
     for (const window of [512 * 1024, 4 * 1024 * 1024, 16 * 1024 * 1024]) {
       const start = Math.max(0, size - window);
-      const f = focusFromChunk(readRange(fd, start, size), start > 0);
+      const f = focusFromChunk(readRange(fd, start, size), start > 0, parse);
       if (f) return f;
       if (start === 0) break;
     }
@@ -81,7 +98,9 @@ export function latestFocus(file: string): string | null {
 }
 
 /** 文件变长了：只看新增的部分（往前多留 256KB 对齐行边界）；新增部分里有新的用户消息就换，没有就保持原来的。 */
-function newFocus(file: string, from: number, previous: string | null): string | null {
+function newFocus(file: string, kind: SessionKind, from: number, previous: string | null): string | null {
+  const parse = PARSERS[kind];
+  if (!parse) return previous;
   let fd: number;
   try {
     fd = openSync(file, "r");
@@ -91,7 +110,7 @@ function newFocus(file: string, from: number, previous: string | null): string |
   try {
     const { size } = fstatSync(fd);
     const start = Math.max(0, from - 256 * 1024);
-    return focusFromChunk(readRange(fd, start, size), start > 0) ?? previous;
+    return focusFromChunk(readRange(fd, start, size), start > 0, parse) ?? previous;
   } finally {
     closeSync(fd);
   }
@@ -100,12 +119,12 @@ function newFocus(file: string, from: number, previous: string | null): string |
 const cache = new Map<string, { size: number; focus: string | null }>();
 
 /** 带缓存：对话记录没变就不重读；变长了只读新增部分（工作中的对话每几秒就长一点，不能每次都重读几十兆）。 */
-export function cachedFocus(file: string, size: number): string | null {
+export function cachedFocus(file: string, size: number, kind: SessionKind = "claude"): string | null {
   const hit = cache.get(file);
   let focus: string | null;
-  if (!hit || size < hit.size) focus = latestFocus(file);
+  if (!hit || size < hit.size) focus = latestFocus(file, kind);
   else if (size === hit.size) return hit.focus;
-  else focus = newFocus(file, hit.size, hit.focus);
+  else focus = newFocus(file, kind, hit.size, hit.focus);
   cache.set(file, { size, focus });
   if (cache.size > 200) cache.delete(cache.keys().next().value!);
   return focus;

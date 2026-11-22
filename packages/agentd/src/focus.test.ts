@@ -53,3 +53,15 @@ test("工作很久的对话：末尾全是工具结果也能往前找到；文�
   appendFileSync(file, rec("u2", "user", "再把退款也加上幂等"));
   assert.equal(cachedFocus(file, statSync(file).size), "再把退款也加上幂等");
 });
+
+test("Codex / Pi 的对话记录也能取到；注入的环境信息不算；不支持的类型返回 null", () => {
+  const dir = mkdtempSync(join(tmpdir(), "focus-"));
+  const codex = join(dir, "rollout.jsonl");
+  const cr = (role: string, text: string, id: string) => JSON.stringify({ type: "response_item", timestamp: "t", payload: { type: "message", id, role, content: [{ type: "input_text", text }] } });
+  writeFileSync(codex, [cr("user", "把登录页的验证码改成滑块", "c1"), cr("assistant", "好的", "c2"), cr("user", "<environment_context>cwd</environment_context>", "c3"), cr("user", "继续", "c4")].join("\n"));
+  assert.equal(latestFocus(codex, "codex"), "把登录页的验证码改成滑块");
+  const pi = join(dir, "pi.jsonl");
+  writeFileSync(pi, JSON.stringify({ type: "message", id: "p1", timestamp: "t", message: { role: "user", content: "给订单列表加分页" } }));
+  assert.equal(latestFocus(pi, "pi"), "给订单列表加分页");
+  assert.equal(latestFocus(pi, "harness"), null);
+});

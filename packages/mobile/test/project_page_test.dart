@@ -237,6 +237,25 @@ void main() {
     expect(find.text('修登录'), findsNothing, reason: '对话标题不在卡片里');
   });
 
+  testWidgets('概览「正在改」：Codex 用最近交代的话，DeepSeek 这类没有对话记录的用对话标题', (t) async {
+    final pr = Project.fromJson({
+      'id': 'qcw',
+      'name': 'qichewang',
+      'path': '/home/x/Projects/qichewang',
+      'description': '共享单车小程序',
+      'sessions': [
+        {'paneId': 'c1', 'kind': 'codex', 'status': 'working', 'title': 'codex', 'focus': '把登录页验证码改成滑块'},
+        {'paneId': 'h1', 'kind': 'harness', 'status': 'working', 'title': '整理接口文档'},
+        {'paneId': 'c2', 'kind': 'codex', 'status': 'idle', 'title': 'codex', 'focus': '早就做完的事'},
+      ],
+    });
+    await mount(t, pr);
+    expect(find.text('把登录页验证码改成滑块'), findsOneWidget);
+    expect(find.text('整理接口文档'), findsOneWidget);
+    expect(find.text('codex'), findsNothing);
+    expect(find.text('早就做完的事'), findsNothing, reason: '没在工作的不算正在改');
+  });
+
   testWidgets('任务栏：进行中单独一组，只给「标记完成」，不能再交给 agent', (t) async {
     final api = await mount(t, project(), doc: doingMd);
     await openTab(t, '任务');

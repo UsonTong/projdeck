@@ -18,6 +18,9 @@ import 'files_page.dart';
 import 'remote_assist_page.dart';
 
 /// 项目页：概览（描述和 PROJECT.md）、对话、远程（绑定的客户机器）、聊天室、任务。
+/// 后台能从对话记录里取「正在改什么」的对话类型；其他类型（DeepSeek、Agy 桌面版）用对话标题。
+const _focusKinds = {SessionKind.claude, SessionKind.codex, SessionKind.pi, SessionKind.agy};
+
 class ProjectPage extends StatefulWidget {
   final String projectId;
 
@@ -449,8 +452,8 @@ class _OverviewTabState extends State<_OverviewTab> {
     final doingItems = <TaskItem>[...tasks.doing];
     for (final s in project.sessions) {
       if (s.status != SessionStatus.working) continue;
-      // Claude 取用户最近交代的那句话（对话标题常常只是「Claude Code」）；其他取对话标题
-      final text = s.kind == SessionKind.claude ? s.focus : s.title;
+      // 命令行类对话取用户最近交代的那句话（对话标题常常只是「Claude Code」）；其他取对话标题
+      final text = _focusKinds.contains(s.kind) ? s.focus : s.title;
       if (text != null && !doingItems.any((d) => plain(d.text) == plain(text))) doingItems.add(TaskItem(text, doing: true));
     }
     return ListView(

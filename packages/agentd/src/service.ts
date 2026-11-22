@@ -27,7 +27,7 @@ import { findClaudeTranscript, parseClaudeRecords, type ClaudeParseContext } fro
 import { MediaStore, collapseById } from "./media.ts";
 import { listSlashCommands, type SlashCommand } from "./commands.ts";
 import { herdrAgentName } from "./herdr/agentName.ts";
-import { cachedFocus } from "./focus.ts";
+import { cachedFocus, hasFocus } from "./focus.ts";
 import { BACKFILL_PROMPT, DESCRIPTION_PLACEHOLDER, PROJECT_FILE, addTask, completeTask, ensureProjectDocs, filledDescription, hasOpenTask, introPrompt, renderRoomsBlock, renderServersBlock, startTask, taskPrompt } from "./projects/projectDoc.ts";
 import { dialogText, fingerprintOf, looksLikeMenu, parseActivity, parsePrompt, planChoice } from "./screens/prompt.ts";
 import { listCodexRollouts, matchCodexRollouts, parseCodexRecords, type CodexRollout } from "./transcript/codex.ts";
@@ -86,14 +86,20 @@ interface Snapshot {
 }
 
 /** 会话最后活动的时间：对话记录文件最后修改的时间（每条新消息都会写入）。 */
-/** 正在工作的 Claude 对话：用户最近交代的那句话，概览的「正在改」用。 */
-function focusOf(kind: SessionKind, status: SessionStatus, conversationId: string | null, cwd: string): string | null {
-  if (kind !== "claude" || status !== "working" || !conversationId) return null;
-  const file = findClaudeTranscript(cwd, conversationId);
+/** 正在工作的对话：用户最近交代的那句话，概览的「正在改」用（Claude、Codex、Pi、Agy 命令行；其他类型用对话标题）。 */
+function focusOf(kind: SessionKind, status: SessionStatus, conversationId: string | null, cwd: string, rollout?: CodexRollout): string | null {
+  if (!hasFocus(kind) || status !== "working" || !conversationId) return null;
+  const file =
+    kind === "claude"
+      ? findClaudeTranscript(cwd, conversationId)
+      : kind === "codex"
+        ? (rollout?.file ?? null)
+        : kind === "pi"
+          ? (findPiSession(cwd, conversationId)?.file ?? null)
+          : findAgyTranscript(conversationId, "antigravity-cli");
   if (!file) return null;
   try {
-    const st = statSync(file);
-    return cachedFocus(file, st.size);
+    return cachedFocus(file, statSync(file).size, kind);
   } catch {
     return null;
   }
@@ -343,7 +349,7 @@ export class ProjdeckService {
         conversationId = override ?? rollout?.threadId ?? null;
       }
       const status: SessionStatus = kind === "shell" ? "unknown" : this.seenStatus(pane.terminal_id, agent?.agent_status ?? pane.agent_status);
-      const focus = focusOf(kind, status, conversationId, pane.cwd);
+      const focus = focusOf(kind, status, conversationId, pane.cwd, rollout);
       const session: Session = {
         paneId: pane.pane_id,
         terminalId: pane.terminal_id,

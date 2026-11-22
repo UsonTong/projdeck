@@ -21,6 +21,9 @@ import { TasksHeader } from "./ProjectTasks.tsx";
 import { AgentPickerDialog, SessionRow } from "./Overview.tsx";
 import { ProjectSettingsDialog } from "./ProjectSettings.tsx";
 
+/** 后台能从对话记录里取「正在改什么」的对话类型；其他类型（DeepSeek、Agy 桌面版）用对话标题。 */
+const FOCUS_KINDS = new Set<SessionKind>(["claude", "codex", "pi", "agy"]);
+
 const fail = (err: unknown) => toast.error((err as Error).message);
 
 export const PROJECT_TABS = [
@@ -136,7 +139,7 @@ export function ProjectPage({ projectId, tab }: { projectId: string; tab: string
               doc={doc}
               rooms={rooms}
               counts={{ chats: by("chat").length, remotes: by("remote").length, working: sessions.filter((s) => s.status === "working").length, blocked: sessions.filter((s) => s.status === "blocked").length }}
-              workingTitles={sessions.filter((s) => s.status === "working").flatMap((s) => (s.kind === "claude" ? (s.focus ? [s.focus] : []) : [s.title]))}
+              workingTitles={sessions.filter((s) => s.status === "working").flatMap((s) => (FOCUS_KINDS.has(s.kind) ? (s.focus ? [s.focus] : []) : [s.title]))}
               onSettings={() => setSettings(true)}
               onTab={(t) => openProject(project.id, t)}
             />
