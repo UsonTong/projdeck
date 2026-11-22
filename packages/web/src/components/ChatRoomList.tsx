@@ -80,11 +80,23 @@ export function RoomRow({ room, inProject }: { room: string; inProject: boolean 
         </button>
         <div className="truncate text-xs text-muted-foreground">{!connected ? "连接中…" : online > 0 ? `聊天室 · ${online} 个 agent 在线` : "聊天室 · 没有 agent 在线"}</div>
       </div>
+      {/* 删除按钮一直显示（大厅不能删，没有）；「⋯」里是改名、移到项目 */}
+      {room !== GENERAL && (
+        <button
+          aria-label={`删除聊天室 ${roomLabel(room)}`}
+          title="删除聊天室"
+          onClick={() => void remove()}
+          className="relative z-10 flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-destructive/15 hover:text-destructive"
+        >
+          <Trash2Icon className="size-4" />
+        </button>
+      )}
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <button
             aria-label={`管理聊天室 ${roomLabel(room)}`}
-            className="relative z-10 flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground opacity-0 transition-opacity group-hover/row:opacity-100 group-focus-within/row:opacity-100 hover:bg-accent focus-visible:opacity-100 data-[state=open]:opacity-100 [@media(hover:none)]:opacity-100"
+            title="更多：改名、移到项目"
+            className="relative z-10 flex size-7 shrink-0 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-accent"
           >
             <MoreHorizontalIcon className="size-4" />
           </button>
@@ -244,7 +256,7 @@ export function RoomsView({ projectNames }: { projectNames: Record<string, strin
   return (
     <div className="flex flex-col gap-3 px-1 pt-1">
       <div className="flex items-center justify-between px-2">
-        <span className="text-xs text-muted-foreground">点开一个聊天室，右边显示；每行右边的「⋯」可以改名、移到项目、删除</span>
+        <span className="text-xs text-muted-foreground">点开一个聊天室，右边显示；每行右边有删除，「⋯」里可以改名、移到项目</span>
         <Button size="sm" variant="outline" onClick={() => setCreating(true)} aria-label="新建聊天室">
           <PlusIcon /> 新建
         </Button>
