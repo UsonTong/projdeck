@@ -448,7 +448,10 @@ class _OverviewTabState extends State<_OverviewTab> {
     // 「进行中」里写了的 + 正在工作的对话标题（Claude / Codex 自动生成的概括，去重）：PROJECT.md 没写时靠它知道现在在改什么
     final doingItems = <TaskItem>[...tasks.doing];
     for (final s in project.sessions) {
-      if (s.status == SessionStatus.working && !doingItems.any((d) => plain(d.text) == plain(s.title))) doingItems.add(TaskItem(s.title, doing: true));
+      if (s.status != SessionStatus.working) continue;
+      // Claude 取用户最近交代的那句话（对话标题常常只是「Claude Code」）；其他取对话标题
+      final text = s.kind == SessionKind.claude ? s.focus : s.title;
+      if (text != null && !doingItems.any((d) => plain(d.text) == plain(text))) doingItems.add(TaskItem(text, doing: true));
     }
     return ListView(
       padding: const EdgeInsets.all(12),

@@ -94,7 +94,7 @@ Project project({String? description = '共享单车小程序'}) => Project.from
     {'id': 'm2', 'name': '离线的机器'},
   ],
   'sessions': [
-    {'paneId': 'p1', 'kind': 'claude', 'status': 'working', 'title': '修登录'},
+    {'paneId': 'p1', 'kind': 'claude', 'status': 'working', 'title': '修登录', 'focus': '修登录超时的问题'},
     {'paneId': 'p2', 'kind': 'claude', 'status': 'idle', 'title': '远程协助 · DESKTOP-A'},
   ],
 });
@@ -158,7 +158,7 @@ Map<String, dynamic> _toJson(Project p) => {
     for (final m in p.machines) {'id': m.id, 'name': m.name, 'os': m.os, 'rustdeskId': m.rustdeskId},
   ],
   'sessions': [
-    for (final s in p.sessions) {'paneId': s.paneId, 'kind': s.kind.name, 'status': s.status.name, 'title': s.title},
+    for (final s in p.sessions) {'paneId': s.paneId, 'kind': s.kind.name, 'status': s.status.name, 'title': s.title, 'focus': s.focus},
   ],
 };
 
@@ -224,16 +224,17 @@ void main() {
     await mount(t, project(), doc: doingMd);
     expect(find.byKey(const Key('doing-card')), findsOneWidget);
     expect(find.text('正在改'), findsOneWidget);
-    expect(find.textContaining('修登录超时'), findsOneWidget);
+    expect(find.textContaining('修登录超时'), findsWidgets);
     expect(find.textContaining('开始'), findsNothing);
     expect(find.textContaining('对话在工作'), findsNothing);
-    expect(find.textContaining('修登录'), findsWidgets, reason: '正在工作的对话标题也算正在改的事');
+    expect(find.textContaining('修登录超时'), findsWidgets);
   });
 
-  testWidgets('概览：PROJECT.md 没写进行中，也靠正在工作的对话标题显示「正在改」', (t) async {
+  testWidgets('概览：PROJECT.md 没写进行中，也用正在工作的 Claude 对话里用户最近交代的话显示「正在改」（不用对话标题）', (t) async {
     await mount(t, project());
     expect(find.byKey(const Key('doing-card')), findsOneWidget);
-    expect(find.text('修登录'), findsOneWidget);
+    expect(find.text('修登录超时的问题'), findsOneWidget);
+    expect(find.text('修登录'), findsNothing, reason: '对话标题不在卡片里');
   });
 
   testWidgets('任务栏：进行中单独一组，只给「标记完成」，不能再交给 agent', (t) async {

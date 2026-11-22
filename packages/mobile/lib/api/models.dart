@@ -35,6 +35,9 @@ class Session {
   final int order;
   final int? activeAt;
   final bool renamed;
+
+  /// 正在工作的 Claude 对话：用户最近交代的那句话（现在正在改什么）。
+  final String? focus;
   final String? restoreError;
 
   Session.fromJson(Map<String, dynamic> j)
@@ -51,6 +54,7 @@ class Session {
       hidden = j['hidden'] == true,
       order = (j['order'] as num?)?.toInt() ?? 0,
       activeAt = (j['activeAt'] as num?)?.toInt(),
+      focus = j['focus'] as String?,
       renamed = j['renamed'] == true,
       restoreError = j['restoreError'];
 

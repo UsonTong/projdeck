@@ -112,7 +112,7 @@ export function OverviewDashboard(props: {
   project: ProjectView;
   doc: { content: string | null; exists: boolean };
   counts: { chats: number; remotes: number; working: number; blocked: number };
-  /** 正在工作的对话的标题（Claude / Codex 自动生成的对话概括）：PROJECT.md 里没写「进行中」时，靠它知道现在在改什么。 */
+  /** 正在工作的对话在做的事（Claude 取你最近交代的那句话，其他取对话标题）：PROJECT.md 里没写「进行中」时，靠它知道现在在改什么。 */
   workingTitles?: string[];
   rooms: string[];
   onSettings: () => void;

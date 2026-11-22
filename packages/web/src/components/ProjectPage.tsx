@@ -136,7 +136,7 @@ export function ProjectPage({ projectId, tab }: { projectId: string; tab: string
               doc={doc}
               rooms={rooms}
               counts={{ chats: by("chat").length, remotes: by("remote").length, working: sessions.filter((s) => s.status === "working").length, blocked: sessions.filter((s) => s.status === "blocked").length }}
-              workingTitles={sessions.filter((s) => s.status === "working").map((s) => s.title)}
+              workingTitles={sessions.filter((s) => s.status === "working").flatMap((s) => (s.kind === "claude" ? (s.focus ? [s.focus] : []) : [s.title]))}
               onSettings={() => setSettings(true)}
               onTab={(t) => openProject(project.id, t)}
             />
