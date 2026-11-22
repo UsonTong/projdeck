@@ -74,6 +74,12 @@ class Project {
   final int? order;
   final List<Session> sessions;
 
+  /// 项目描述（新建项目时必填；旧项目没有）。
+  final String? description;
+
+  /// 绑定到项目的客户机器。
+  final List<ProjectMachine> machines;
+
   Project.fromJson(Map<String, dynamic> j)
     : id = j['id'],
       name = j['name'] ?? '',
@@ -83,7 +89,19 @@ class Project {
       notify = j['notify'] != false,
       note = (j['note'] as String?)?.isNotEmpty == true ? j['note'] : null,
       order = (j['order'] as num?)?.toInt(),
+      description = (j['description'] as String?)?.trim().isNotEmpty == true ? (j['description'] as String).trim() : null,
+      machines = [for (final m in (j['machines'] as List? ?? [])) ProjectMachine.fromJson(m as Map<String, dynamic>)],
       sessions = [for (final s in (j['sessions'] as List? ?? [])) Session.fromJson(s)];
+}
+
+/// 绑定到项目的客户机器（只有名字和编号，没有密码）。
+class ProjectMachine {
+  final String id;
+  final String name;
+  final String? os;
+  final String? rustdeskId;
+  const ProjectMachine(this.id, this.name, {this.os, this.rustdeskId});
+  ProjectMachine.fromJson(Map<String, dynamic> j) : id = '${j['id']}', name = '${j['name']}', os = j['os'] as String?, rustdeskId = j['rustdeskId'] as String?;
 }
 
 class ArchivedSession {

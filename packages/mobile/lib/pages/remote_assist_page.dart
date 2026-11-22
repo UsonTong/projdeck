@@ -18,9 +18,13 @@ import 'session_page.dart' show ChatView;
 /// 智能体会收到「已连上哪台客户机」，之后用 remote-ops 的终端工具操作它；
 /// 画面可以只看，也可以手动操控，还能全屏。
 class RemoteAssistPage extends StatefulWidget {
-  const RemoteAssistPage({super.key});
+  /// 从项目里绑定的机器点进来：预填机器名，新开的对话建在这个项目里。
+  final String? initialTarget;
+  final String? projectId;
+  const RemoteAssistPage({super.key, this.initialTarget, this.projectId});
 
-  static void open(BuildContext context) => Navigator.of(context).push(MaterialPageRoute(builder: (_) => const RemoteAssistPage()));
+  static void open(BuildContext context, {String? target, String? projectId}) =>
+      Navigator.of(context).push(MaterialPageRoute(builder: (_) => RemoteAssistPage(initialTarget: target, projectId: projectId)));
 
   @override
   State<RemoteAssistPage> createState() => _RemoteAssistPageState();
@@ -69,6 +73,7 @@ class _RemoteAssistPageState extends State<RemoteAssistPage> {
   @override
   void initState() {
     super.initState();
+    if (widget.initialTarget != null) _id.text = widget.initialTarget!;
     SharedPreferences.getInstance().then((p) {
       final last = p.getString(_lastIdKey);
       if (last != null && mounted && _id.text.isEmpty) _id.text = last;
@@ -106,7 +111,7 @@ class _RemoteAssistPageState extends State<RemoteAssistPage> {
       var pane = choice.paneId;
       if (pane == null) {
         setState(() => _busyText = '正在启动智能体…');
-        pane = await app.api.startUnassignedSession(choice.newKind!);
+        pane = widget.projectId != null ? await app.api.startSession(widget.projectId!, choice.newKind!) : await app.api.startUnassignedSession(choice.newKind!);
         await _waitReady(app, pane);
       }
       setState(() => _busyText = '正在连接客户电脑…');

@@ -127,6 +127,22 @@ class Api {
   Future<void> prompt(String paneId, String text, List<String> files) => post('${pane(paneId)}/prompt', {'text': text, 'files': files});
   Future<void> keys(String paneId, List<String> keys) => post('${pane(paneId)}/keys', {'keys': keys});
   Future<void> cancel(String paneId) => post('${pane(paneId)}/cancel');
+  /// 项目文件夹里的 PROJECT.md（不存在时 exists 为 false）。
+  Future<({bool exists, String content})> projectDoc(String id) async {
+    final j = await get('/api/projects/${Uri.encodeComponent(id)}/doc') as Map<String, dynamic>;
+    return (exists: j['exists'] == true, content: '${j['content'] ?? ''}');
+  }
+
+  /// 聊天室属于哪个项目、各自的用途（服务端保存）。
+  Future<({Map<String, String> projects, Map<String, String> purposes})> chatRoomProjects() async {
+    final j = await get('/api/chat/rooms') as Map<String, dynamic>;
+    Map<String, String> m(dynamic x) => {for (final e in ((x as Map?) ?? {}).entries) '${e.key}': '${e.value}'};
+    return (projects: m(j['projects']), purposes: m(j['purposes']));
+  }
+
+  /// remote-ops 当前在线的客户机（不含密码）。
+  Future<List<ProjectMachine>> remoteMachines() async =>
+      [for (final m in ((await get('/api/remote/machines'))['machines'] as List)) ProjectMachine.fromJson(m as Map<String, dynamic>)];
   Future<LiveState> live(String paneId, {bool probe = false}) async =>
       LiveState.fromJson(await get('${pane(paneId)}/live${probe ? '?probe=1' : ''}') as Map<String, dynamic>);
   Future<List<SlashCommand>> commands(String paneId) async =>

@@ -20,6 +20,8 @@ import 'deepseek_page.dart';
 import 'devices_page.dart';
 import 'remote_assist_page.dart';
 import 'files_page.dart';
+import '../project_doc.dart';
+import 'project_page.dart';
 import 'settings_page.dart';
 
 /// 总览：项目 / 未归属 / 归档三栏，左右滑动切换。
@@ -31,7 +33,7 @@ class HomePage extends StatefulWidget {
 }
 
 class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin, WidgetsBindingObserver {
-  late final TabController _tabs = TabController(length: 3, vsync: this);
+  late final TabController _tabs = TabController(length: 2, vsync: this);
   late final AppState _app;
   String? _lastPresent;
   // 电脑上装了 CC Switch 才显示它的入口
@@ -188,6 +190,22 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
                         onPressed: () => CcSwitchPage.open(context),
                       ),
                     IconButton(
+                      key: const Key('archive-button'),
+                      tooltip: '归档（$archivedCount）',
+                      icon: Badge(isLabelVisible: archivedCount > 0, label: Text('$archivedCount'), child: const Icon(Icons.archive_outlined, size: 21)),
+                      onPressed: () => Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (ctx) => Scaffold(
+                            appBar: AppBar(title: const Text('归档')),
+                            body: Builder(builder: (ctx2) {
+                              final ov = AppScope.of(ctx2).overview;
+                              return ov == null ? const SizedBox() : _ArchivedTab(overview: ov);
+                            }),
+                          ),
+                        ),
+                      ),
+                    ),
+                    IconButton(
                       tooltip: '设备：连进来的手机',
                       icon: const Icon(Icons.smartphone_rounded, size: 21),
                       onPressed: () => DevicesPage.open(context),
@@ -222,8 +240,7 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
                     splashBorderRadius: BorderRadius.circular(8),
                     tabs: [
                       const Tab(text: '项目'),
-                      _TabLabel('未归属', unassigned.length),
-                      _TabLabel('归档', archivedCount),
+                      _TabLabel('临时', unassigned.length),
                     ],
                   ),
                 ),
@@ -246,7 +263,6 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
                         children: [
                           _ProjectsTab(overview: o, visible: visible),
                           _UnassignedTab(sessions: unassigned),
-                          _ArchivedTab(overview: o),
                         ],
                       ),
               ),
@@ -429,18 +445,6 @@ class _ProjectGroup extends StatelessWidget {
     await run(context, () => AppScope.read(context).api.updateProject(project.id, {'note': v}));
   }
 
-  /// 一个按钮选 agent 类型，避免每个项目行排一排图标。
-  void _pickAgent(BuildContext context, List<SessionKind> agents) {
-    HapticFeedback.lightImpact();
-    showActions(
-      context,
-      title: '新开 agent',
-      actions: [
-        for (final k in agents) SheetAction(Icons.add_rounded, '新开 ${kindLabel[k]}', () => _start(context, k)),
-      ],
-    );
-  }
-
   void _menu(BuildContext context) {
     final app = AppScope.read(context);
     final available = availableAgentKinds(AppScope.read(context).overview);
@@ -474,12 +478,10 @@ class _ProjectGroup extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final p = Palette.of(context);
-    final sorted = sortProjectSessions(sessions, sort);
-    final available = availableAgentKinds(AppScope.read(context).overview);
-    final starters = [
-      if (available.contains(project.defaultAgent)) project.defaultAgent,
-      ...available.where((k) => k != project.defaultAgent),
-    ];
+    final remotes = sessions.where(isRemoteSession).length;
+    final chats = sessions.length - remotes;
+    final working = sessions.where((s) => s.status == SessionStatus.working).length;
+    final blocked = sessions.where((s) => s.status == SessionStatus.blocked).length;
     return Padding(
       padding: const EdgeInsets.fromLTRB(4, 6, 4, 10),
       child: Column(
@@ -487,11 +489,11 @@ class _ProjectGroup extends StatelessWidget {
         children: [
           InkWell(
             borderRadius: BorderRadius.circular(10),
+            onTap: () => ProjectPage.open(context, project.id),
             onLongPress: () {
               HapticFeedback.mediumImpact();
               _menu(context);
             },
-            onDoubleTap: () => _editNote(context),
             child: Padding(
               padding: const EdgeInsets.fromLTRB(12, 6, 4, 6),
               child: Row(
@@ -554,46 +556,58 @@ class _ProjectGroup extends StatelessWidget {
               ),
             ),
           ),
-          Padding(
-            padding: const EdgeInsets.only(left: 6),
-            child: Row(
-              children: [
-                _IconTap(
-                  tooltip: '新开 agent（选择类型）',
-                  onTap: () => _pickAgent(context, starters),
-                  child: Row(
-                    mainAxisSize: MainAxisSize.min,
+          // 会话不在首页列：点项目进项目页，对话、远程、聊天室、任务都在里面
+          InkWell(
+            key: ValueKey('project-summary-${project.id}'),
+            borderRadius: BorderRadius.circular(10),
+            onTap: () => ProjectPage.open(context, project.id),
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(12, 2, 12, 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  if (project.description != null)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 4),
+                      child: Text(project.description!, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12.5, height: 1.4, color: p.mutedFg)),
+                    ),
+                  Wrap(
+                    spacing: 10,
+                    runSpacing: 2,
+                    crossAxisAlignment: WrapCrossAlignment.center,
                     children: [
-                      AgentIcon(kind: starters.first, size: 24),
-                      Icon(Icons.expand_more_rounded, size: 18, color: p.mutedFg),
+                      Text(
+                        [if (chats > 0) '对话 $chats', if (remotes > 0) '远程 $remotes'].join(' · ').isEmpty ? '还没有对话' : [if (chats > 0) '对话 $chats', if (remotes > 0) '远程 $remotes'].join(' · '),
+                        style: TextStyle(fontSize: 12, color: p.mutedFg),
+                      ),
+                      if (working > 0) _StatusChip(color: p.working, text: '工作中 $working'),
+                      if (blocked > 0) _StatusChip(color: p.blocked, text: '需处理 $blocked'),
                     ],
                   ),
-                ),
-                _IconTap(
-                  tooltip: '新开临时终端',
-                  onTap: () => _start(context, SessionKind.shell),
-                  child: const AgentIcon(kind: SessionKind.shell, size: 24),
-                ),
-              ],
+                ],
+              ),
             ),
-          ),
-          AnimatedSize(
-            duration: const Duration(milliseconds: 220),
-            curve: Curves.easeOutCubic,
-            alignment: Alignment.topCenter,
-            child: sorted.isEmpty
-                ? Padding(
-                    padding: const EdgeInsets.fromLTRB(14, 2, 14, 4),
-                    child: Text('没有运行中的会话，点上方图标新开一个', style: TextStyle(fontSize: 12, color: p.mutedFg)),
-                  )
-                : Column(
-                    children: [for (final s in sorted) SessionTile(key: ValueKey(s.paneId), session: s, project: project)],
-                  ),
           ),
         ],
       ),
     );
   }
+}
+
+class _StatusChip extends StatelessWidget {
+  final Color color;
+  final String text;
+  const _StatusChip({required this.color, required this.text});
+
+  @override
+  Widget build(BuildContext context) => Row(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      Icon(Icons.circle, size: 8, color: color),
+      const SizedBox(width: 4),
+      Text(text, style: TextStyle(fontSize: 12, color: color)),
+    ],
+  );
 }
 
 class _IconTap extends StatelessWidget {
