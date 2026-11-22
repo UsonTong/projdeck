@@ -1,4 +1,10 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_markdown_plus/flutter_markdown_plus.dart';
+import 'package:markdown/markdown.dart' as md;
+
 import '../api/models.dart';
 import '../theme.dart';
 import 'image_viewer.dart';
@@ -72,8 +78,21 @@ class _ToolRowState extends State<ToolRow> {
                   borderRadius: BorderRadius.circular(8),
                   border: r.isError ? Border.all(color: p.destructive.withValues(alpha: 0.5)) : null,
                 ),
-                child: SingleChildScrollView(
-                  child: SelectableText(r.text, style: TextStyle(fontSize: 12, height: 1.4, fontFamily: mono, color: p.fg.withValues(alpha: 0.85))),
+                child: Stack(
+                  children: [
+                    SingleChildScrollView(
+                      padding: const EdgeInsets.only(right: 28),
+                      child: SelectableText(
+                        r.text,
+                        style: TextStyle(fontSize: 12, height: 1.4, fontFamily: mono, color: p.fg.withValues(alpha: 0.85)),
+                      ),
+                    ),
+                    Positioned(
+                      top: -6,
+                      right: -6,
+                      child: CopyIconButton(key: const Key('copy-output'), text: r.text, tooltip: '复制输出', size: 15),
+                    ),
+                  ],
                 ),
               ),
           ],
@@ -133,7 +152,10 @@ class _PromptCardState extends State<PromptCard> {
   late Set<int> _picks = _initial();
   bool _busy = false;
 
-  Set<int> _initial() => {for (final o in widget.prompt.options) if (o.kind != 'submit' && o.checked) o.index};
+  Set<int> _initial() => {
+    for (final o in widget.prompt.options)
+      if (o.kind != 'submit' && o.checked) o.index,
+  };
 
   @override
   void didUpdateWidget(PromptCard old) {
@@ -175,7 +197,10 @@ class _PromptCardState extends State<PromptCard> {
             children: [
               Icon(Icons.help_outline_rounded, size: 16, color: p.blocked),
               const SizedBox(width: 6),
-              Text('需要你选择', style: TextStyle(color: p.blocked, fontWeight: FontWeight.w600)),
+              Text(
+                '需要你选择',
+                style: TextStyle(color: p.blocked, fontWeight: FontWeight.w600),
+              ),
               if (pr.multi) Text('（可多选）', style: TextStyle(fontSize: 12, color: p.mutedFg)),
             ],
           ),
@@ -200,7 +225,9 @@ class _PromptCardState extends State<PromptCard> {
               constraints: const BoxConstraints(maxHeight: 140),
               width: double.infinity,
               decoration: BoxDecoration(color: p.muted, borderRadius: BorderRadius.circular(8)),
-              child: SingleChildScrollView(child: Text(pr.detail.join('\n'), style: TextStyle(fontSize: 12, fontFamily: mono))),
+              child: SingleChildScrollView(
+                child: Text(pr.detail.join('\n'), style: TextStyle(fontSize: 12, fontFamily: mono)),
+              ),
             ),
           if (pr.title.isNotEmpty)
             Padding(
@@ -295,7 +322,14 @@ class ActivityLine extends StatelessWidget {
         children: [
           SizedBox.square(dimension: 12, child: CircularProgressIndicator(strokeWidth: 1.5, color: p.mutedFg)),
           const SizedBox(width: 8),
-          Expanded(child: Text(text, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: p.mutedFg, fontFamily: mono))),
+          Expanded(
+            child: Text(
+              text,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 12, color: p.mutedFg, fontFamily: mono),
+            ),
+          ),
         ],
       ),
     );
@@ -337,7 +371,14 @@ class SlashMenu extends StatelessWidget {
                 children: [
                   Text('/${c.name}', style: const TextStyle(fontFamily: mono, fontSize: 13.5)),
                   const SizedBox(width: 8),
-                  Expanded(child: Text(c.description, maxLines: 1, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: p.mutedFg))),
+                  Expanded(
+                    child: Text(
+                      c.description,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 12, color: p.mutedFg),
+                    ),
+                  ),
                   const SizedBox(width: 6),
                   Text(c.source, style: TextStyle(fontSize: 10, color: p.mutedFg.withValues(alpha: 0.7))),
                 ],
@@ -371,14 +412,22 @@ class _TerminalPanelState extends State<TerminalPanel> {
       key: const Key('terminal-panel'),
       width: double.infinity,
       padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
-      decoration: BoxDecoration(color: p.muted.withValues(alpha: 0.5), border: Border(top: BorderSide(color: p.border))),
+      decoration: BoxDecoration(
+        color: p.muted.withValues(alpha: 0.5),
+        border: Border(top: BorderSide(color: p.border)),
+      ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           ConstrainedBox(
             constraints: const BoxConstraints(maxHeight: 180),
-            child: SingleChildScrollView(child: SelectableText(widget.text, style: TextStyle(fontSize: 12, height: 1.4, fontFamily: mono, color: p.fg.withValues(alpha: 0.9)))),
+            child: SingleChildScrollView(
+              child: SelectableText(
+                widget.text,
+                style: TextStyle(fontSize: 12, height: 1.4, fontFamily: mono, color: p.fg.withValues(alpha: 0.9)),
+              ),
+            ),
           ),
           Row(
             mainAxisAlignment: MainAxisAlignment.end,
@@ -399,6 +448,91 @@ class _TerminalPanelState extends State<TerminalPanel> {
                 child: const Text('关闭面板'),
               ),
             ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 复制按钮（和 Claude 客户端一样：点一下复制，图标变成对勾，1.5 秒后恢复）。
+class CopyIconButton extends StatefulWidget {
+  final String text;
+  final String tooltip;
+  final double size;
+  const CopyIconButton({super.key, required this.text, this.tooltip = '复制', this.size = 16});
+
+  @override
+  State<CopyIconButton> createState() => _CopyIconButtonState();
+}
+
+class _CopyIconButtonState extends State<CopyIconButton> {
+  bool _done = false;
+  Timer? _timer;
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _copy() async {
+    await Clipboard.setData(ClipboardData(text: widget.text));
+    if (!mounted) return;
+    setState(() => _done = true);
+    _timer?.cancel();
+    _timer = Timer(const Duration(milliseconds: 1500), () {
+      if (mounted) setState(() => _done = false);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    return IconButton(
+      tooltip: _done ? '已复制' : widget.tooltip,
+      visualDensity: VisualDensity.compact,
+      padding: const EdgeInsets.all(4),
+      constraints: BoxConstraints(minWidth: widget.size + 12, minHeight: widget.size + 12),
+      iconSize: widget.size,
+      color: _done ? p.done : p.mutedFg,
+      icon: Icon(_done ? Icons.check_rounded : Icons.content_copy_rounded),
+      onPressed: _copy,
+    );
+  }
+}
+
+/// Markdown 里的代码块：等宽字体 + 右上角复制按钮。
+class CodeBlockBuilder extends MarkdownElementBuilder {
+  final Palette p;
+  CodeBlockBuilder(this.p);
+
+  @override
+  Widget? visitElementAfterWithContext(BuildContext context, md.Element element, TextStyle? preferredStyle, TextStyle? parentStyle) {
+    final code = element.textContent.replaceFirst(RegExp(r'\n$'), '');
+    return Container(
+      key: const Key('code-block'),
+      width: double.infinity,
+      margin: const EdgeInsets.symmetric(vertical: 4),
+      decoration: BoxDecoration(
+        color: p.muted,
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: p.border),
+      ),
+      child: Stack(
+        children: [
+          SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.fromLTRB(12, 12, 40, 12),
+            child: SelectableText(
+              code,
+              style: TextStyle(fontFamily: mono, fontSize: 13, height: 1.5, color: p.fg),
+            ),
+          ),
+          Positioned(
+            top: 2,
+            right: 2,
+            child: CopyIconButton(key: const Key('copy-code'), text: code, tooltip: '复制代码'),
           ),
         ],
       ),

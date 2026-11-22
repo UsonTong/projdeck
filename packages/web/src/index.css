@@ -276,6 +276,41 @@
   font-size: 0.8125rem;
   line-height: 1.6;
 }
+.code-block {
+  position: relative;
+  margin: 0.75em 0;
+}
+.code-block > pre {
+  margin: 0;
+}
+.code-copy {
+  position: absolute;
+  top: 0.4rem;
+  right: 0.4rem;
+  padding: 0.15rem 0.5rem;
+  font-size: 0.72rem;
+  line-height: 1.3;
+  color: var(--muted-foreground);
+  background: color-mix(in oklab, var(--card) 85%, transparent);
+  border: 1px solid var(--border);
+  border-radius: 0.4rem;
+  opacity: 0;
+  transition: opacity 0.15s;
+  cursor: pointer;
+}
+.code-block:hover .code-copy,
+.code-copy:focus-visible,
+.code-copy[data-done] {
+  opacity: 1;
+}
+.code-copy:hover {
+  color: var(--foreground);
+}
+@media (hover: none) {
+  .code-copy {
+    opacity: 1;
+  }
+}
 .markdown pre code {
   background: none;
   padding: 0;

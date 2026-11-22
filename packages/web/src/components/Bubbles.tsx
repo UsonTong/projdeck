@@ -23,6 +23,7 @@ import { formatMessageTime, useTimeZone } from "@/lib/time";
 import { cn } from "@/lib/utils";
 import { api } from "../api.ts";
 import { AgentIcon } from "./AgentIcon.tsx";
+import { CopyButton } from "./CopyButton.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { PromptCard } from "./PromptCard.tsx";
 import { useStickToBottom } from "./useStickToBottom.ts";
@@ -147,6 +148,9 @@ export function Bubbles(props: {
   );
 }
 
+/** 鼠标移上去才显示的小按钮（电脑）；触屏没有悬停，一直显示。 */
+const HOVER_ACTION = "opacity-0 transition-opacity group-hover/msg:opacity-100 focus-visible:opacity-100 [@media(hover:none)]:opacity-100";
+
 function AgentAvatar({ agent }: { agent: AgentKind }) {
   return <AgentIcon kind={agent} size="sm" className="mt-px" />;
 }
@@ -176,11 +180,17 @@ function UserMessage({ entry, files, projectId }: { entry: UserEntry; files: str
         </div>
       )}
       {entry.text && (
-        <div className="max-w-[85%] rounded-2xl rounded-br-md bg-secondary px-4 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">
-          {entry.text}
+        <div className="group/msg flex max-w-full flex-col items-end gap-0.5">
+          <div className="max-w-[85%] self-end rounded-2xl rounded-br-md bg-secondary px-4 py-2.5 text-[15px] leading-relaxed whitespace-pre-wrap select-text [overflow-wrap:anywhere]">
+            {entry.text}
+          </div>
+          <div className="flex items-center gap-1">
+            {entry.time && <span className="px-1 text-[11px] text-muted-foreground tabular-nums">{formatMessageTime(entry.time, timeZone)}</span>}
+            <CopyButton text={entry.text} label="复制这条消息" className={HOVER_ACTION} />
+          </div>
         </div>
       )}
-      {entry.time && <span className="px-1 text-[11px] text-muted-foreground tabular-nums">{formatMessageTime(entry.time, timeZone)}</span>}
+      {!entry.text && entry.time && <span className="px-1 text-[11px] text-muted-foreground tabular-nums">{formatMessageTime(entry.time, timeZone)}</span>}
     </div>
   );
 }
@@ -200,8 +210,13 @@ function FileChip({ path }: { path: string }) {
 
 function AssistantTurn({ agent, time, parts }: { agent: AgentKind; time?: string; parts: Part[] }) {
   const timeZone = useTimeZone();
+  // 这一轮里所有文字（不含工具调用），整条复制用
+  const fullText = parts
+    .flatMap((p) => (p.kind === "text" ? [p.text] : []))
+    .join("\n\n")
+    .trim();
   return (
-    <div className="flex gap-3">
+    <div className="group/msg flex gap-3">
       <AgentAvatar agent={agent} />
       <div className="flex min-w-0 flex-1 flex-col gap-3 pt-0.5">
         <div className="flex items-baseline gap-2 leading-6">
@@ -209,6 +224,7 @@ function AssistantTurn({ agent, time, parts }: { agent: AgentKind; time?: string
           {time && <span className="text-[11px] text-muted-foreground tabular-nums">{formatMessageTime(time, timeZone)}</span>}
         </div>
         {parts.map((p) => (p.kind === "text" ? <Markdown key={p.id} text={p.text} /> : <ToolGroup key={p.id} tools={p.tools} />))}
+        {fullText && <CopyButton text={fullText} label="复制这条回复" className={cn("-mt-1 -ml-1.5 self-start", HOVER_ACTION)} />}
       </div>
     </div>
   );
@@ -268,14 +284,17 @@ function ToolRow({ tool }: { tool: ToolEntry }) {
         {hasText && <ChevronRightIcon className={cn("size-3 shrink-0 transition-transform", open && "rotate-90")} />}
       </button>
       {hasText && open && (
-        <pre
-          className={cn(
-            "max-h-64 overflow-auto rounded-md bg-background/60 px-2.5 py-2 font-mono text-[11.5px] leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]",
-            r!.isError ? "text-destructive" : "text-foreground/80",
-          )}
-        >
-          {r!.text}
-        </pre>
+        <div className="group/out relative">
+          <pre
+            className={cn(
+              "max-h-64 overflow-auto rounded-md bg-background/60 px-2.5 py-2 font-mono text-[11.5px] leading-relaxed whitespace-pre-wrap select-text [overflow-wrap:anywhere]",
+              r!.isError ? "text-destructive" : "text-foreground/80",
+            )}
+          >
+            {r!.text}
+          </pre>
+          <CopyButton text={r!.text} label="复制输出" className="absolute top-1 right-1 bg-card/80 opacity-0 transition-opacity group-hover/out:opacity-100 [@media(hover:none)]:opacity-100" />
+        </div>
       )}
       {r?.images?.map((src) => <InlineImage key={src} src={src} />)}
     </div>

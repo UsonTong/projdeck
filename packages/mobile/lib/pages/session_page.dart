@@ -846,6 +846,7 @@ class _Bubble extends StatelessWidget {
                     decoration: BoxDecoration(color: p.secondary, borderRadius: BorderRadius.circular(16)),
                     child: SelectableText(e.text, style: const TextStyle(fontSize: 15, height: 1.45)),
                   ),
+                if (e.text.isNotEmpty) CopyIconButton(key: const Key('copy-user'), text: e.text, tooltip: '复制这条消息'),
               ],
             ),
                 ),
@@ -946,7 +947,12 @@ class _AgentTurn extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       _AssistantBubble(text: e.text),
-                      if (time != null) Padding(padding: const EdgeInsets.only(left: 4), child: Text(time, style: TextStyle(fontSize: 11, color: p.mutedFg))),
+                      Row(
+                        children: [
+                          if (time != null) Padding(padding: const EdgeInsets.only(left: 4), child: Text(time, style: TextStyle(fontSize: 11, color: p.mutedFg))),
+                          CopyIconButton(key: const Key('copy-assistant'), text: e.text, tooltip: '复制这条回复'),
+                        ],
+                      ),
                     ],
                   ),
                 ),
@@ -1004,6 +1010,7 @@ class _AssistantBubble extends StatelessWidget {
       child: MarkdownBody(
         data: text,
         selectable: true,
+        builders: {'pre': CodeBlockBuilder(p)},
         styleSheet: MarkdownStyleSheet.fromTheme(Theme.of(context)).copyWith(
           p: const TextStyle(fontSize: 15, height: 1.55),
           code: TextStyle(fontFamily: mono, fontSize: 13, backgroundColor: p.muted),

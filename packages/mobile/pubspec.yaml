@@ -11,6 +11,7 @@ dependencies:
   flutter:
     sdk: flutter
   flutter_markdown_plus: ^1.0.12
+  markdown: ^7.3.1
   flutter_slidable: ^4.0.3
   http: ^1.6.0
   http_parser: ^4.1.2
