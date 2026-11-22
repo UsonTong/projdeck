@@ -118,6 +118,8 @@ export const api = {
   notifyTest: () => request<void>("POST", "/api/notify/test").then(() => undefined),
   /** 在聊天室里新建一个 agent 实例，name 为空就保留 claude-2 这样的默认名。 */
   createChatAgent: (base: "claude" | "codex" | "agy" | "deepseek", name: string) => request<void>("POST", "/api/chat/agents", { base, name }),
+  /** 项目文件夹里的 PROJECT.md。 */
+  projectDoc: (id: string) => request<{ exists: boolean; content: string }>("GET", `/api/projects/${encodeURIComponent(id)}/doc`),
   /** 聊天室属于哪个项目（房间名 → 项目 id；没记录的是临时的）。 */
   chatRoomProjects: () => request<{ projects: Record<string, string> }>("GET", "/api/chat/rooms"),
   setChatRoomProject: (room: string, projectId: string | null) =>

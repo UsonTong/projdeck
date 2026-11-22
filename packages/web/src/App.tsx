@@ -1,3 +1,4 @@
+import { ProjectPage } from "./components/ProjectPage.tsx";
 import type { PresentedResource } from "@projdeck/shared";
 import { PanelLeftCloseIcon, PanelLeftOpenIcon, TerminalSquareIcon, WifiOffIcon } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
@@ -191,7 +192,7 @@ function Shell() {
 
   // 切换页面时新页面带着方向进来，不生硬地跳过去：手机上从总览往里走从右边滑入，返回时总览从左边淡入；
   // 电脑上同级页面之间轻轻上浮。方向只在页面切换的那一刻算一次（动画 class 变了会重新播放），所以用 useMemo 钉住
-  const pageKey = route.kind === "session" ? `s:${route.paneId}` : route.kind === "files" ? `f:${route.projectId}` : route.kind;
+  const pageKey = route.kind === "session" ? `s:${route.paneId}` : route.kind === "files" ? `f:${route.projectId}` : route.kind === "project" ? `p:${route.projectId}` : route.kind;
   const depth = route.kind === "overview" ? 0 : 1;
   const prevDepth = useRef(depth);
   const enter = useMemo(() => {
@@ -207,6 +208,8 @@ function Shell() {
   const content =
     route.kind === "session" ? (
       <SessionPage key={route.paneId} paneId={route.paneId} />
+    ) : route.kind === "project" ? (
+      <ProjectPage key={route.projectId} projectId={route.projectId} tab={route.tab} />
     ) : route.kind === "files" ? (
       <FilesPage key={route.projectId} projectId={route.projectId} path={route.path} />
     ) : route.kind === "ccswitch" ? (

@@ -60,7 +60,7 @@ import { api } from "../api.ts";
 import { useLive } from "../live.ts";
 import { CATEGORY_LABEL, categoryOf, matchesFilter, type Category, type Filter } from "../lib/sessionCategory.ts";
 import { useFlip } from "../lib/flip.ts";
-import { openCcSwitch, openChatRoom, openDeepSeek, openDevices, openFiles, openHarness, openSession } from "../router.ts";
+import { openCcSwitch, openChatRoom, openDeepSeek, openDevices, openFiles, openHarness, openProject, openSession } from "../router.ts";
 import { AddProjectDialog } from "./AddProject.tsx";
 import { InlineInput } from "./InlineInput.tsx";
 import { AgentIcon } from "./AgentIcon.tsx";
@@ -471,6 +471,7 @@ function ProjectGroup(props: {
   const [settings, setSettings] = useState(false);
   const [editingNote, setEditingNote] = useState(false);
   const [pickingAgent, setPickingAgent] = useState(false);
+  const openTimer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
 
   const start = async (kind: SessionKind) => {
     try {
@@ -498,7 +499,21 @@ function ProjectGroup(props: {
             {...(drag && !drag.touch ? drag.listeners : {})}
           >
             {/* 备注醒目地显示在最上面，文件夹名和路径退到下面一行；双击编辑备注 */}
-            <div className="min-w-0 flex-1" onDoubleClick={() => setEditingNote(true)}>
+            <div
+              className={cn("min-w-0 flex-1", !editingNote && "cursor-pointer")}
+              role={editingNote ? undefined : "link"}
+              aria-label={editingNote ? undefined : `打开项目 ${project.note || project.name}`}
+              // 单击进项目页；双击改备注（单击等一下，看是不是双击）
+              onClick={() => {
+                if (editingNote) return;
+                clearTimeout(openTimer.current);
+                openTimer.current = setTimeout(() => openProject(project.id), 250);
+              }}
+              onDoubleClick={() => {
+                clearTimeout(openTimer.current);
+                setEditingNote(true);
+              }}
+            >
               {editingNote ? (
                 <InlineInput
                   label="项目备注"
@@ -593,7 +608,7 @@ function ProjectGroup(props: {
 }
 
 /** 项目行只留一个 agent 按钮，点开选类型；终端另有独立按钮。 */
-function AgentPickerDialog(props: {
+export function AgentPickerDialog(props: {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   agents: AgentKind[];
@@ -621,7 +636,7 @@ function AgentPickerDialog(props: {
   );
 }
 
-function SessionRow({
+export function SessionRow({
   session: s,
   project,
   active,

@@ -4,6 +4,7 @@ import { useEffect, useState } from "react";
  * 极简 hash 路由：
  *   #/                     总览
  *   #/s/<paneId>           会话页
+ *   #/p/<projectId>[/<栏目>] 项目页（栏目：overview、chats、remote、rooms、tasks）
  *   #/f/<projectId>/<路径>  项目文件管理器（路径为项目内相对路径，可为空）
  *   #/ccs/<栏目>            CC Switch（栏目为 usage 或应用，如 claude、codex）
  *   #/devices              设备（连进 projdeck 的手机）
@@ -14,6 +15,7 @@ import { useEffect, useState } from "react";
 export type Route =
   | { kind: "overview" }
   | { kind: "session"; paneId: string }
+  | { kind: "project"; projectId: string; tab: string }
   | { kind: "files"; projectId: string; path: string }
   | { kind: "ccswitch"; section: string }
   | { kind: "devices" }
@@ -28,6 +30,8 @@ function parse(): Route {
   if (t) return { kind: "terminal", paneId: decodeURIComponent(t[1]!) };
   const s = /^#\/s\/(.+)$/.exec(location.hash);
   if (s) return { kind: "session", paneId: decodeURIComponent(s[1]!) };
+  const p = /^#\/p\/([^/]+)\/?([^/]*)$/.exec(location.hash);
+  if (p) return { kind: "project", projectId: decodeURIComponent(p[1]!), tab: p[2] || "overview" };
   const f = /^#\/f\/([^/]+)\/?(.*)$/.exec(location.hash);
   if (f) return { kind: "files", projectId: decodeURIComponent(f[1]!), path: f[2] ? decodeURIComponent(f[2]) : "" };
   const c = /^#\/ccs\/?(.*)$/.exec(location.hash);
@@ -60,6 +64,10 @@ export function openHarness(): void {
 
 export function openSession(paneId: string | null): void {
   location.hash = paneId ? `#/s/${encodeURIComponent(paneId)}` : "#/";
+}
+
+export function openProject(projectId: string, tab = "overview"): void {
+  location.hash = `#/p/${encodeURIComponent(projectId)}/${encodeURIComponent(tab)}`;
 }
 
 export function openFiles(projectId: string, path = ""): void {
