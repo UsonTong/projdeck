@@ -15,10 +15,8 @@ import '../widgets/common.dart';
 import '../widgets/session_tile.dart';
 import '../api/ccswitch.dart';
 import 'ccswitch_page.dart';
-import 'chatroom_page.dart';
 import 'deepseek_page.dart';
 import 'devices_page.dart';
-import 'remote_assist_page.dart';
 import 'files_page.dart';
 import '../project_doc.dart';
 import 'project_page.dart';
@@ -173,16 +171,6 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
                         icon: const AgentIcon(kind: SessionKind.harness, size: 22),
                         onPressed: () => DeepSeekPage.open(context),
                       ),
-                    IconButton(
-                      tooltip: '远程协助：输入客户编号，远程看画面并让智能体操作',
-                      icon: const Icon(Icons.desktop_windows_outlined, size: 20),
-                      onPressed: () => RemoteAssistPage.open(context),
-                    ),
-                    IconButton(
-                      tooltip: 'AI 聊天室：让几个 agent 一起讨论',
-                      icon: const Icon(Icons.forum_outlined, size: 21),
-                      onPressed: () => ChatRoomPage.open(context),
-                    ),
                     if (_ccswitch)
                       IconButton(
                         tooltip: 'CC Switch：用量、切换供应商',
