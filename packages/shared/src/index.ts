@@ -4,6 +4,21 @@ export type AgentKind = "claude" | "codex" | "pi" | "agy" | "agyDesktop" | "harn
 export type SessionKind = AgentKind | "shell";
 export type SessionStatus = "working" | "idle" | "blocked" | "done" | "unknown";
 
+/** 绑定到项目的客户机器（只存名字和编号，不存任何密码）。 */
+export interface ProjectMachine {
+  /** remote-ops 的机器 id。 */
+  id: string;
+  name: string;
+  os?: string;
+  /** RustDesk 编号。 */
+  rustdeskId?: string;
+}
+
+/** remote-ops 当前在线的机器（不含密码）。 */
+export interface RemoteMachineView extends ProjectMachine {
+  online: boolean;
+}
+
 export interface Project {
   id: string;
   name: string;
@@ -18,6 +33,8 @@ export interface Project {
   note?: string;
   /** 项目描述：做什么、给谁用、现状。写进项目文件夹的 PROJECT.md；新建项目时必填，旧项目没有。 */
   description?: string;
+  /** 绑定到这个项目的客户机器：项目里的对话、聊天室都能直接连它。离线也保留（记着名字和编号）。 */
+  machines?: ProjectMachine[];
   /** 「自定义」排序下的位置（拖动调整），越小越靠前。 */
   order?: number;
 }
@@ -193,6 +210,8 @@ export interface UpdateProjectBody {
   note?: string;
   /** 项目描述；会同步写进 PROJECT.md。 */
   description?: string;
+  /** 绑定的客户机器（整体替换）；会同步写进 PROJECT.md 的「服务器与连接」。 */
+  machines?: ProjectMachine[];
   name?: string;
   archived?: boolean;
   defaultAgent?: AgentKind;

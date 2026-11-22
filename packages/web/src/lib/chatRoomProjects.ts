@@ -1,16 +1,20 @@
 import { useSyncExternalStore } from "react";
 import { api } from "../api.ts";
 
-/** 聊天室 → 项目 id 的对应（服务端保存）。没记录的房间是「临时」的。 */
-let map: Record<string, string> = {};
+/** 聊天室 → 项目 id、聊天室 → 用途（服务端保存）。没记录项目的房间是「临时」的。 */
+interface Snap {
+  projects: Record<string, string>;
+  purposes: Record<string, string>;
+}
+let snap: Snap = { projects: {}, purposes: {} };
 let loaded = false;
 const listeners = new Set<() => void>();
 
 export async function refreshRoomProjects(): Promise<void> {
   try {
-    const { projects } = await api.chatRoomProjects();
-    if (JSON.stringify(projects) !== JSON.stringify(map)) {
-      map = projects;
+    const next = await api.chatRoomProjects();
+    if (JSON.stringify(next) !== JSON.stringify(snap)) {
+      snap = { projects: next.projects ?? {}, purposes: next.purposes ?? {} };
       listeners.forEach((l) => l());
     }
     loaded = true;
@@ -26,7 +30,11 @@ function subscribe(cb: () => void): () => void {
 }
 
 export function useRoomProjects(): Record<string, string> {
-  return useSyncExternalStore(subscribe, () => map);
+  return useSyncExternalStore(subscribe, () => snap.projects);
+}
+
+export function useRoomPurposes(): Record<string, string> {
+  return useSyncExternalStore(subscribe, () => snap.purposes);
 }
 
 /** 把房间分成：每个项目的、没归项目的（临时）。项目已经不存在的房间算临时。 */

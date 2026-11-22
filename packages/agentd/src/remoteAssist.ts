@@ -146,6 +146,21 @@ export class RemoteAssist {
     this.deps = deps ?? { config: () => loadConfig(), fetch: (...a) => fetch(...a), launch: launchRustdesk };
   }
 
+  /** 在线的客户机（不含密码），项目里「绑定机器」时选。 */
+  async list(): Promise<{ id: string; name: string; os: string; rustdeskId?: string }[]> {
+    const cfg = this.deps.config();
+    if (!cfg) throw httpError(503, "远程协助未配置（缺少 ~/.config/remote-ops/env 里的 RO_SERVER / RO_ADMIN_KEY）");
+    try {
+      const res = await this.deps.fetch(`${cfg.server}/api/agents`, { headers: { authorization: `Bearer ${cfg.adminKey}` }, signal: AbortSignal.timeout(10_000) });
+      if (!res.ok) throw httpError(502, `远程协助服务器返回 ${res.status}`);
+      const list = (await res.json()) as Machine[];
+      return list.map((m) => ({ id: m.id, name: m.name, os: m.os, ...(m.rustdesk_id ? { rustdeskId: m.rustdesk_id } : {}) }));
+    } catch (err) {
+      if ((err as { statusCode?: number }).statusCode) throw err;
+      throw httpError(502, `连不上远程协助服务器：${(err as Error).message}`);
+    }
+  }
+
   async connect(target: string, opts: ConnectOptions = {}): Promise<ConnectResult> {
     const query = target.trim();
     if (!query) throw httpError(400, "请输入客户的编号");

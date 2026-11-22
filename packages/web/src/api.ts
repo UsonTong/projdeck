@@ -4,6 +4,7 @@ import type {
   CcSwitchStatus,
   LiveState,
   SlashCommand,
+  RemoteMachineView,
   CcUsage,
   CcUsageRange,
   AgentKeySummary,
@@ -121,7 +122,10 @@ export const api = {
   /** 项目文件夹里的 PROJECT.md。 */
   projectDoc: (id: string) => request<{ exists: boolean; content: string }>("GET", `/api/projects/${encodeURIComponent(id)}/doc`),
   /** 聊天室属于哪个项目（房间名 → 项目 id；没记录的是临时的）。 */
-  chatRoomProjects: () => request<{ projects: Record<string, string> }>("GET", "/api/chat/rooms"),
+  chatRoomProjects: () => request<{ projects: Record<string, string>; purposes: Record<string, string> }>("GET", "/api/chat/rooms"),
+  setChatRoomPurpose: (room: string, purpose: string) => request<{ ok: true }>("PUT", `/api/chat/rooms/${encodeURIComponent(room)}/purpose`, { purpose }),
+  /** remote-ops 当前在线的客户机（不含密码），项目里绑定机器时选。 */
+  remoteMachines: () => request<{ machines: RemoteMachineView[] }>("GET", "/api/remote/machines"),
   setChatRoomProject: (room: string, projectId: string | null) =>
     request<{ ok: true }>("PUT", `/api/chat/rooms/${encodeURIComponent(room)}/project`, { projectId }),
   chatRoomRenamed: (room: string, to: string) => request<{ ok: true }>("POST", `/api/chat/rooms/${encodeURIComponent(room)}/renamed`, { to }),

@@ -40,11 +40,13 @@ export interface DocInput {
   rooms?: string;
 }
 
-export const SERVERS_PLACEHOLDER = [
-  "（还没有登记服务器或客户机器。绑定客户机器后会自动列在这里；也可以直接在这里手写。）",
+export const SERVERS_PLACEHOLDER = "（还没有绑定客户机器。在 projdeck 的项目页「远程」栏里绑定后，会自动列在这里。）";
+
+/** 「服务器与连接」块下面、不由 projdeck 维护的手写区：其他服务器的连接方式写这里。 */
+export const SERVERS_MANUAL = [
+  "### 其他服务器（手写，projdeck 不会改）",
   "",
-  "格式示例：",
-  "- 生产服务器：`ssh root@1.2.3.4`，部署目录 `/opt/app`，密钥在 `~/.ssh/prod`（不要把密码写进这个文件）",
+  "- 例：生产服务器 `ssh root@1.2.3.4`，部署目录 `/opt/app`，密钥在 `~/.ssh/prod`（不要把密码写进这个文件）",
 ].join("\n");
 
 export const ROOMS_PLACEHOLDER = "（这个项目还没有聊天室。）";
@@ -69,6 +71,7 @@ export function renderProjectDoc(input: DocInput): string {
   doc = setBlock(doc, "description", input.description || "（待补充）");
   doc += `\n\n## 服务器与连接\n`;
   doc = setBlock(doc, "servers", input.servers ?? SERVERS_PLACEHOLDER);
+  doc += `\n\n${SERVERS_MANUAL}`;
   doc += `\n\n## 聊天室\n`;
   doc = setBlock(doc, "rooms", input.rooms ?? ROOMS_PLACEHOLDER);
   doc += `\n\n${TASK_LOG_TEMPLATE}\n`;
@@ -123,4 +126,39 @@ export function ensureProjectDocs(dir: string, input: DocInput): string[] {
     write(f, withAgentRules(existsSync(p) ? readFileSync(p, "utf8") : `# ${input.name}\n`));
   }
   return written;
+}
+
+// ---- 托管块的内容 ----
+
+export interface MachineInfo {
+  name: string;
+  os?: string;
+  rustdeskId?: string;
+}
+
+/** 「服务器与连接」块：绑定的客户机器和怎么连。不含任何密码。 */
+export function renderServersBlock(machines: MachineInfo[]): string {
+  if (machines.length === 0) return SERVERS_PLACEHOLDER;
+  const lines = machines.map((m) => {
+    const ids = [m.os, m.rustdeskId ? `RustDesk 编号 ${m.rustdeskId}` : ""].filter(Boolean).join("，");
+    return `- **${m.name}**${ids ? `（${ids}）` : ""}`;
+  });
+  return [
+    "客户机器（在 projdeck 里绑定到本项目）：",
+    "",
+    ...lines,
+    "",
+    "怎么连：用 remote-ops 的工具，`machine` 参数填上面的机器名（或 RustDesk 编号）；`run_command` 在机器上执行命令，`remote_screenshot` 等工具看画面和操作。机器的无人值守密码由 remote-ops 保管，不在这里。",
+  ].join("\n");
+}
+
+export interface RoomInfo {
+  name: string;
+  purpose?: string;
+}
+
+/** 「聊天室」块：每个聊天室一行，写它是干什么的。 */
+export function renderRoomsBlock(rooms: RoomInfo[]): string {
+  if (rooms.length === 0) return ROOMS_PLACEHOLDER;
+  return rooms.map((r) => `- **${r.name === "general" ? "大厅" : `#${r.name}`}**：${r.purpose?.trim() || "（还没写用途）"}`).join("\n");
 }

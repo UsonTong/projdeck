@@ -8,6 +8,7 @@ import { Input } from "@/components/ui/input";
 import { Spinner } from "@/components/ui/spinner";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { api } from "../api.ts";
+import { useLive } from "../live.ts";
 import { attachScreen } from "@/lib/remoteScreen.ts";
 
 const LAST_KEY = "projdeck:remote-assist:last";
@@ -25,8 +26,12 @@ export function RemoteAssistDialog(props: { paneId: string; open: boolean; onOpe
   const [target, setTarget] = useState("");
   const [busy, setBusy] = useState(false);
 
-  const submit = async () => {
-    const value = target.trim();
+  // 这个对话所在项目绑定的机器：点一下就连，不用记编号
+  const { overview } = useLive();
+  const projectMachines = overview?.projects.find((p) => p.sessions.some((s) => s.paneId === paneId))?.machines ?? [];
+
+  const submit = async (override?: string) => {
+    const value = (override ?? target).trim();
     if (!value || busy) return;
     setBusy(true);
     try {
@@ -55,6 +60,18 @@ export function RemoteAssistDialog(props: { paneId: string; open: boolean; onOpe
           <DialogTitle>远程协助</DialogTitle>
           <DialogDescription>输入客户安装完成后显示的编号。客户的屏幕会显示在这个对话旁边，并让这个对话里的 AI 能在客户电脑上执行命令。</DialogDescription>
         </DialogHeader>
+        {projectMachines.length > 0 && (
+          <div className="flex flex-col gap-1.5" role="group" aria-label="这个项目的机器">
+            <span className="text-xs text-muted-foreground">这个项目绑定的机器（点一下就连）</span>
+            <div className="flex flex-wrap gap-1.5">
+              {projectMachines.map((m) => (
+                <Button key={m.id} type="button" size="sm" variant="outline" disabled={busy} onClick={() => void submit(m.name)}>
+                  {m.name}
+                </Button>
+              ))}
+            </div>
+          </div>
+        )}
         <Input
           autoFocus
           value={target}

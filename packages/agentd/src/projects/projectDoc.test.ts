@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { ensureProjectDocs, getBlock, renderProjectDoc, setBlock, syncProjectDoc, withAgentRules } from "./projectDoc.ts";
+import { ensureProjectDocs, getBlock, renderProjectDoc, renderRoomsBlock, renderServersBlock, setBlock, syncProjectDoc, withAgentRules } from "./projectDoc.ts";
 
 const dir = () => mkdtempSync(join(tmpdir(), "pdoc-"));
 
@@ -57,4 +57,28 @@ test("ensureProjectDocs：新目录写三个文件；再跑一次不再写；不
 test("文档里不含任何密码字样的占位（只教怎么存）", () => {
   const d = renderProjectDoc({ name: "P", description: "d" });
   assert.ok(!/password\s*[:=]/i.test(d));
+});
+
+test("服务器块：列出绑定的机器和怎么连；没有机器时是占位说明；不含密码", () => {
+  const b = renderServersBlock([{ name: "DESKTOP-0NE5S5U", os: "windows/amd64", rustdeskId: "66214413" }, { name: "客户B" }]);
+  assert.ok(b.includes("**DESKTOP-0NE5S5U**（windows/amd64，RustDesk 编号 66214413）"));
+  assert.ok(b.includes("**客户B**"));
+  assert.ok(b.includes("remote-ops") && !/密码\s*[:：=]/.test(b));
+  assert.ok(renderServersBlock([]).includes("还没有绑定"));
+});
+
+test("聊天室块：每个房间一行写用途；大厅叫大厅；没写用途有提示", () => {
+  const b = renderRoomsBlock([{ name: "general", purpose: "日常讨论" }, { name: "小程序", purpose: "讨论小程序开发" }, { name: "排障" }]);
+  assert.ok(b.includes("- **大厅**：日常讨论"));
+  assert.ok(b.includes("- **#小程序**：讨论小程序开发"));
+  assert.ok(b.includes("- **#排障**：（还没写用途）"));
+});
+
+test("同步机器和聊天室后，手写的「其他服务器」和任务记录不动", () => {
+  const first = renderProjectDoc({ name: "P", description: "d" });
+  const edited = first.replace("例：生产服务器", "我的服务器 A");
+  const synced = syncProjectDoc(edited, { name: "P", description: "d", servers: renderServersBlock([{ name: "M1" }]), rooms: renderRoomsBlock([{ name: "a", purpose: "x" }]) });
+  assert.ok(synced.includes("**M1**") && synced.includes("**#a**：x"));
+  assert.ok(synced.includes("我的服务器 A"), "手写区保留");
+  assert.ok(synced.includes("### 其他服务器（手写，projdeck 不会改）"));
 });

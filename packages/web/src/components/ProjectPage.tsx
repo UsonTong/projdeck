@@ -15,6 +15,7 @@ import { useLive, useWide } from "../live.ts";
 import { openFiles, openProject, openSession } from "../router.ts";
 import { RoomList, RoomNameDialog, useGroupedRooms } from "./ChatRoomList.tsx";
 import { Markdown } from "./Markdown.tsx";
+import { BoundMachines } from "./ProjectMachines.tsx";
 import { AgentPickerDialog, SessionRow } from "./Overview.tsx";
 import { ProjectSettingsDialog } from "./ProjectSettings.tsx";
 
@@ -228,11 +229,10 @@ function Remote({ project, sessions }: { project: ProjectView; sessions: Project
   const sorted = sortProjectSessions(sessions, "status");
   return (
     <>
-      <p className="text-sm text-muted-foreground">
-        在这个项目的对话里点输入框旁的「远程协助」，输入客户编号连上后，那个对话会出现在这里。客户机器直接绑定到项目、一点就连，下一步会加上。
-      </p>
+      <BoundMachines project={project} />
+      <div className="text-sm text-muted-foreground">远程对话（在这个项目里连过机器的对话）</div>
       {sorted.length === 0 ? (
-        <p className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">这个项目还没有远程对话。</p>
+        <p className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">还没有远程对话。点上面机器旁边的「连接」就会新开一个。</p>
       ) : (
         <div className="flex flex-col gap-0.5">
           {sorted.map((s) => (

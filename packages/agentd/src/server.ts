@@ -439,21 +439,44 @@ export async function buildServer(config: Config, service: ProjdeckService, herd
 
   // 聊天室属于哪个项目（没记录的是临时的）；房间本身的增删改名在聊天室里，这里只记归属
   const roomProjects = new ChatRoomProjects();
-  app.get("/api/chat/rooms", async () => ({ projects: roomProjects.all() }));
+  // 房间归属或用途变了：把受影响项目的 PROJECT.md「聊天室」块更新一下
+  const syncRooms = (projectId: string | null) => {
+    if (!projectId) return;
+    try {
+      service.syncProjectBlocks(service.getProjectForDoc(projectId), roomProjects.roomsOf(projectId));
+    } catch {
+      // 项目已经不存在就算了
+    }
+  };
+  app.get("/api/chat/rooms", async () => roomProjects.all());
   app.put<{ Params: { name: string }; Body: { projectId?: string | null } }>("/api/chat/rooms/:name/project", async (req) => {
     const projectId = req.body?.projectId ?? null;
     if (projectId) service.assertProjectExists(projectId);
+    const before = roomProjects.projectOf(req.params.name);
     roomProjects.set(req.params.name, projectId);
+    syncRooms(before);
+    syncRooms(projectId);
+    return { ok: true };
+  });
+  app.put<{ Params: { name: string }; Body: { purpose?: string } }>("/api/chat/rooms/:name/purpose", async (req) => {
+    roomProjects.setPurpose(req.params.name, String(req.body?.purpose ?? ""));
+    syncRooms(roomProjects.projectOf(req.params.name));
     return { ok: true };
   });
   app.post<{ Params: { name: string }; Body: { to?: string } }>("/api/chat/rooms/:name/renamed", async (req) => {
     roomProjects.rename(req.params.name, String(req.body?.to ?? ""));
+    syncRooms(roomProjects.projectOf(String(req.body?.to ?? "")));
     return { ok: true };
   });
   app.delete<{ Params: { name: string } }>("/api/chat/rooms/:name", async (req) => {
+    const before = roomProjects.projectOf(req.params.name);
     roomProjects.forget(req.params.name);
+    syncRooms(before);
     return { ok: true };
   });
+
+  // 在线的客户机（不含密码），项目里绑定机器时选
+  app.get("/api/remote/machines", async () => ({ machines: await remoteAssist.list() }));
 
   /** 能在聊天室里新建的 agent 类型。agy / deepseek 经 projdeck 转发，各自占一个 projdeck 会话。 */
   const CHAT_AGENT_BASES = new Set(["claude", "codex", "agy", "deepseek", "session"]);
@@ -520,6 +543,8 @@ export async function buildServer(config: Config, service: ProjdeckService, herd
 
   app.patch<{ Params: { id: string }; Body: UpdateProjectBody }>("/api/projects/:id", async (req) => {
     const project = service.updateProject(req.params.id, req.body);
+    // 描述或机器变了：把聊天室的内容也一起补进 PROJECT.md（这几块托管内容要一致）
+    if (req.body?.description !== undefined || req.body?.machines !== undefined) service.syncProjectBlocks(project, roomProjects.roomsOf(project.id));
     live.scheduleOverview();
     return project;
   });

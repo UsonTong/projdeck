@@ -25,7 +25,8 @@ import { defaultArgs, type ProjectStore } from "./projects/store.ts";
 import { findClaudeTranscript, parseClaudeRecords, type ClaudeParseContext } from "./transcript/claude.ts";
 import { MediaStore, collapseById } from "./media.ts";
 import { listSlashCommands, type SlashCommand } from "./commands.ts";
-import { PROJECT_FILE, ensureProjectDocs } from "./projects/projectDoc.ts";
+import { herdrAgentName } from "./herdr/agentName.ts";
+import { PROJECT_FILE, ensureProjectDocs, renderRoomsBlock, renderServersBlock } from "./projects/projectDoc.ts";
 import { dialogText, fingerprintOf, looksLikeMenu, parseActivity, parsePrompt, planChoice } from "./screens/prompt.ts";
 import { listCodexRollouts, matchCodexRollouts, parseCodexRecords, type CodexRollout } from "./transcript/codex.ts";
 import { findPiSession, parsePiRecords, piSessionId } from "./transcript/pi.ts";
@@ -507,8 +508,43 @@ export class ProjdeckService {
     return project;
   }
 
-  updateProject(id: string, patch: { name?: string; archived?: boolean; defaultAgent?: AgentKind; notify?: boolean; note?: string; description?: string }): Project {
+  /**
+   * 把绑定的机器、聊天室这些 projdeck 托管的内容同步进项目的 PROJECT.md。
+   * 项目还没有描述、或还没有 PROJECT.md（旧项目没确认过）时不写，避免没经同意就往你的文件夹里写文件。
+   */
+  syncProjectBlocks(project: Project, rooms?: { name: string; purpose?: string }[]): void {
+    if (!project.description || !existsSync(join(project.path, PROJECT_FILE))) return;
+    try {
+      ensureProjectDocs(project.path, {
+        name: project.note || project.name,
+        description: project.description,
+        servers: renderServersBlock(project.machines ?? []),
+        ...(rooms ? { rooms: renderRoomsBlock(rooms) } : {}),
+      });
+    } catch (err) {
+      console.warn(`同步 ${project.path} 的 PROJECT.md 失败：${(err as Error).message}`);
+    }
+  }
+
+  updateProject(id: string, patch: { name?: string; archived?: boolean; defaultAgent?: AgentKind; notify?: boolean; note?: string; description?: string; machines?: unknown }): Project {
     const p = this.store.getProject(id);
+    if (patch.machines !== undefined) {
+      if (!Array.isArray(patch.machines)) throw httpError(400, "machines 必须是数组");
+      const seen = new Set<string>();
+      p.machines = patch.machines
+        .map((m) => m as { id?: unknown; name?: unknown; os?: unknown; rustdeskId?: unknown })
+        .filter((m) => typeof m.id === "string" && m.id && typeof m.name === "string" && m.name && !seen.has(m.id) && seen.add(m.id))
+        .slice(0, 50)
+        .map((m) => ({
+          id: String(m.id),
+          name: String(m.name).slice(0, 80),
+          ...(typeof m.os === "string" ? { os: m.os.slice(0, 40) } : {}),
+          ...(typeof m.rustdeskId === "string" ? { rustdeskId: m.rustdeskId.slice(0, 40) } : {}),
+        }));
+      if (p.machines.length === 0) delete p.machines;
+      this.store.saveProjects();
+      this.syncProjectBlocks(p);
+    }
     if (patch.description !== undefined) {
       p.description = this.cleanDescription(patch.description);
       this.store.saveProjects();
@@ -592,7 +628,7 @@ export class ProjdeckService {
   }
 
   private async launchAgent(paneId: string, project: Project | null, kind: AgentKind, extraArgs: string[]): Promise<void> {
-    const name = `${project?.id ?? "session"}-${kind}-${Date.now().toString(36).slice(-4)}`;
+    const name = herdrAgentName(project?.id ?? "session", kind, Date.now());
     await this.herdr.startAgent(paneId, kind, name, [...extraArgs, ...(project?.agentArgs[kind] ?? defaultArgs[kind])]);
     // 项目目录是用户主动新建或导入的，自动通过「信任此文件夹」确认；后台进行，不阻塞请求
     // （其他目录由设置里的「自动信任文件夹」处理）
@@ -714,6 +750,10 @@ export class ProjdeckService {
   async assertRemoteAssistSession(paneId: string): Promise<void> {
     const { session } = await this.lookup(paneId);
     if (!REMOTE_ASSIST_KINDS.includes(session.kind)) throw httpError(400, "远程协助目前只支持 Claude Code、Codex、DeepSeek 和 Antigravity 的对话");
+  }
+
+  getProjectForDoc(projectId: string): Project {
+    return this.store.getProject(projectId);
   }
 
   /** 项目不存在时抛出 404。 */

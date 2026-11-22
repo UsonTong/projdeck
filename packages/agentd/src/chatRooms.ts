@@ -1,43 +1,81 @@
 import { join } from "node:path";
 import { configDir, readJson, writeJson } from "./config.ts";
 
+interface Data {
+  /** 房间名 → 项目 id；没记录的房间是「临时」的。 */
+  projects: Record<string, string>;
+  /** 房间名 → 一句话用途，会写进项目的 PROJECT.md。 */
+  purposes: Record<string, string>;
+}
+
 /**
- * 聊天室属于哪个项目。聊天室本身在 agentchattr 里，这里只记「房间名 → 项目 id」；
- * 没记录的房间是「临时」的（不属于任何项目）。放在服务端，网页和手机看到的一样。
+ * 聊天室属于哪个项目、各自是干什么的。聊天室本身在 agentchattr 里，这里只记「房间名 → 项目 / 用途」，
+ * 放在服务端，网页和手机看到的一样。旧版文件是 { 房间: 项目 } 的平铺格式，读的时候兼容。
  */
 export class ChatRoomProjects {
   private readonly file: string;
-  private map: Record<string, string>;
+  private data: Data;
 
   constructor(file = join(configDir, "chat-room-projects.json")) {
     this.file = file;
-    this.map = readJson<Record<string, string>>(file, {});
+    const raw = readJson<Record<string, unknown>>(file, {});
+    this.data =
+      raw && typeof raw.projects === "object" && raw.projects !== null
+        ? { projects: { ...(raw.projects as Record<string, string>) }, purposes: { ...((raw.purposes as Record<string, string>) ?? {}) } }
+        : { projects: Object.fromEntries(Object.entries(raw).filter(([, v]) => typeof v === "string")) as Record<string, string>, purposes: {} };
   }
 
-  all(): Record<string, string> {
-    return { ...this.map };
+  private save(): void {
+    writeJson(this.file, this.data);
+  }
+
+  all(): Data {
+    return { projects: { ...this.data.projects }, purposes: { ...this.data.purposes } };
+  }
+
+  projectOf(room: string): string | null {
+    return this.data.projects[room] ?? null;
+  }
+
+  /** 属于某个项目的房间（带用途）。 */
+  roomsOf(projectId: string): { name: string; purpose: string }[] {
+    return Object.entries(this.data.projects)
+      .filter(([, p]) => p === projectId)
+      .map(([name]) => ({ name, purpose: this.data.purposes[name] ?? "" }));
   }
 
   /** projectId 为 null 表示移出项目（变回临时）。 */
   set(room: string, projectId: string | null): void {
-    if (projectId) this.map[room] = projectId;
-    else delete this.map[room];
-    writeJson(this.file, this.map);
+    if (projectId) this.data.projects[room] = projectId;
+    else delete this.data.projects[room];
+    this.save();
   }
 
-  /** 房间改名时，归属跟着走。 */
+  setPurpose(room: string, purpose: string): void {
+    const p = purpose.trim().slice(0, 200);
+    if (p) this.data.purposes[room] = p;
+    else delete this.data.purposes[room];
+    this.save();
+  }
+
+  /** 房间改名时，归属和用途跟着走。 */
   rename(from: string, to: string): void {
-    const p = this.map[from];
-    if (!p) return;
-    delete this.map[from];
-    this.map[to] = p;
-    writeJson(this.file, this.map);
+    let changed = false;
+    for (const key of ["projects", "purposes"] as const) {
+      const v = this.data[key][from];
+      if (v === undefined) continue;
+      delete this.data[key][from];
+      this.data[key][to] = v;
+      changed = true;
+    }
+    if (changed) this.save();
   }
 
-  /** 删除房间、或者项目被删时清掉对应的记录。 */
+  /** 删除房间时清掉对应的记录。 */
   forget(room: string): void {
-    if (!(room in this.map)) return;
-    delete this.map[room];
-    writeJson(this.file, this.map);
+    if (!(room in this.data.projects) && !(room in this.data.purposes)) return;
+    delete this.data.projects[room];
+    delete this.data.purposes[room];
+    this.save();
   }
 }

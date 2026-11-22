@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { api } from "../api.ts";
 import {
   GENERAL,
@@ -18,7 +19,7 @@ import {
   useChatChannels,
   useCurrentRoom,
 } from "@/lib/chatChannels.ts";
-import { groupRooms, refreshRoomProjects, useRoomProjects } from "@/lib/chatRoomProjects.ts";
+import { groupRooms, refreshRoomProjects, useRoomProjects, useRoomPurposes } from "@/lib/chatRoomProjects.ts";
 import { cn } from "@/lib/utils";
 import { useLive } from "../live.ts";
 import { openChatRoom } from "../router.ts";
@@ -44,6 +45,8 @@ export function useGroupedRooms() {
 /** 聊天室当成对话来显示：每个房间一行；点开在右边显示；右边的「⋯」管理（改名、移到项目、删除）。 */
 export function RoomRow({ room, inProject }: { room: string; inProject: boolean }) {
   const { online, connected } = useChatChannels();
+  const purpose = useRoomPurposes()[room];
+  const [editingPurpose, setEditingPurpose] = useState(false);
   const onChat = useSyncExternalStore(subscribeHash, inChatRoute);
   const current = useCurrentRoom();
   const active = onChat && current === room;
@@ -78,7 +81,9 @@ export function RoomRow({ room, inProject }: { room: string; inProject: boolean 
         >
           {roomLabel(room)}
         </button>
-        <div className="truncate text-xs text-muted-foreground">{!connected ? "连接中…" : online > 0 ? `聊天室 · ${online} 个 agent 在线` : "聊天室 · 没有 agent 在线"}</div>
+        <div className="truncate text-xs text-muted-foreground" title={purpose}>
+          {purpose ? purpose : !connected ? "连接中…" : online > 0 ? `聊天室 · ${online} 个 agent 在线` : "聊天室 · 没有 agent 在线"}
+        </div>
       </div>
       {/* 删除按钮一直显示（大厅不能删，没有）；「⋯」里是改名、移到项目 */}
       {room !== GENERAL && (
@@ -108,6 +113,9 @@ export function RoomRow({ room, inProject }: { room: string; inProject: boolean 
           {inProject && (
             <DropdownMenuItem onSelect={() => void api.setChatRoomProject(room, null).then(refreshRoomProjects, fail)}>移出项目（变成临时）</DropdownMenuItem>
           )}
+          <DropdownMenuItem onSelect={() => setEditingPurpose(true)}>
+            <PencilIcon /> {purpose ? "改用途…" : "写用途…"}
+          </DropdownMenuItem>
           {room !== GENERAL && (
             <>
               <DropdownMenuItem onSelect={() => setRenaming(true)}>
@@ -123,7 +131,49 @@ export function RoomRow({ room, inProject }: { room: string; inProject: boolean 
       </DropdownMenu>
       <RoomNameDialog mode="rename" room={room} open={renaming} onOpenChange={setRenaming} />
       <RoomProjectDialog room={room} open={moving} onOpenChange={setMoving} />
+      <RoomPurposeDialog room={room} open={editingPurpose} onOpenChange={setEditingPurpose} />
     </div>
+  );
+}
+
+/** 聊天室的用途：一句话，写进所在项目的 PROJECT.md，方便后来的人和 agent 知道这个房间是干什么的。 */
+export function RoomPurposeDialog(props: { room: string; open: boolean; onOpenChange: (o: boolean) => void }) {
+  const current = useRoomPurposes()[props.room] ?? "";
+  const [value, setValue] = useState(current);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (props.open) setValue(current);
+  }, [props.open, current]);
+  const save = async () => {
+    setBusy(true);
+    try {
+      await api.setChatRoomPurpose(props.room, value.trim());
+      await refreshRoomProjects();
+      props.onOpenChange(false);
+    } catch (err) {
+      fail(err);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Dialog open={props.open} onOpenChange={props.onOpenChange}>
+      <DialogContent className="sm:max-w-md">
+        <DialogHeader>
+          <DialogTitle>聊天室用途</DialogTitle>
+          <DialogDescription>「{roomLabel(props.room)}」是干什么的？一句话。如果它属于某个项目，会写进项目文件夹的 PROJECT.md。</DialogDescription>
+        </DialogHeader>
+        <Textarea autoFocus rows={3} aria-label="聊天室用途" value={value} placeholder="比如：讨论小程序的开发，Claude 写代码、Codex 审查" onChange={(e) => setValue(e.target.value)} />
+        <DialogFooter>
+          <Button variant="outline" onClick={() => props.onOpenChange(false)}>
+            取消
+          </Button>
+          <Button disabled={busy} onClick={() => void save()}>
+            保存
+          </Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 
@@ -142,11 +192,13 @@ export function RoomList({ rooms, inProject }: { rooms: string[]; inProject: boo
 export function RoomNameDialog(props: { mode: "create" | "rename"; room?: string; projectId?: string | null; open: boolean; onOpenChange: (o: boolean) => void }) {
   const { channels } = useChatChannels();
   const [value, setValue] = useState("");
+  const [purpose, setPurpose] = useState("");
   const [pending, setPending] = useState<string | null>(null);
 
   useEffect(() => {
     if (props.open) {
       setValue(props.mode === "rename" ? (props.room ?? "") : "");
+      setPurpose("");
       setPending(null);
     }
   }, [props.open, props.mode, props.room]);
@@ -157,7 +209,11 @@ export function RoomNameDialog(props: { mode: "create" | "rename"; room?: string
     const name = pending;
     setPending(null);
     props.onOpenChange(false);
-    if (props.projectId) void api.setChatRoomProject(name, props.projectId).then(refreshRoomProjects, fail);
+    // 先记用途、再归项目：项目的 PROJECT.md 在归项目那一步写，用途要先到位
+    void api
+      .setChatRoomPurpose(name, purpose.trim())
+      .then(() => (props.projectId ? api.setChatRoomProject(name, props.projectId) : undefined))
+      .then(refreshRoomProjects, fail);
     selectRoom(name);
     openChatRoom();
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -169,6 +225,7 @@ export function RoomNameDialog(props: { mode: "create" | "rename"; room?: string
     if (!ROOM_NAME.test(name)) return toast.error("名字只能用中文、字母、数字、- 和 _，不能有空格，最多 20 个字");
     if (channels.includes(name) && name !== props.room) return toast.error(`已经有叫「${name}」的聊天室了`);
     if (props.mode === "create") {
+      if (purpose.trim().length < 2) return toast.error("请写一句这个聊天室是干什么的");
       if (!createChannel(name)) return toast.error("聊天室还没连上，稍后再试");
       setPending(name);
       return;
@@ -197,11 +254,20 @@ export function RoomNameDialog(props: { mode: "create" | "rename"; room?: string
             if (e.key === "Enter" && !e.nativeEvent.isComposing) submit();
           }}
         />
+        {props.mode === "create" && (
+          <Textarea
+            aria-label="聊天室用途"
+            rows={2}
+            value={purpose}
+            placeholder="用途（必填，一句话）：这个聊天室是干什么的"
+            onChange={(e) => setPurpose(e.target.value)}
+          />
+        )}
         <DialogFooter>
           <Button variant="outline" onClick={() => props.onOpenChange(false)} disabled={!!pending}>
             取消
           </Button>
-          <Button onClick={submit} disabled={!!pending || !value.trim()}>
+          <Button onClick={submit} disabled={!!pending || !value.trim() || (props.mode === "create" && purpose.trim().length < 2)}>
             {pending ? "创建中…" : props.mode === "create" ? "创建" : "确定"}
           </Button>
         </DialogFooter>
