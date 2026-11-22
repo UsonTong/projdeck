@@ -58,6 +58,7 @@ import { formatDateTime, useTimeZone } from "@/lib/time";
 import { cn } from "@/lib/utils";
 import { api } from "../api.ts";
 import { useLive } from "../live.ts";
+import { CATEGORY_LABEL, categoryOf, matchesFilter, type Category, type Filter } from "../lib/sessionCategory.ts";
 import { useFlip } from "../lib/flip.ts";
 import { openCcSwitch, openChatRoom, openDeepSeek, openDevices, openFiles, openHarness, openSession } from "../router.ts";
 import { AddProjectDialog } from "./AddProject.tsx";
@@ -78,11 +79,27 @@ const SWIPE_BUTTON = 72;
 
 const shortPath = (p: string) => p.replace(/^\/home\/[^/]+/, "~");
 
-type Tab = "projects" | "unassigned" | "archived";
+const FILTER_KEY = "projdeck:sidebar-filter";
+const FILTERS: { value: Filter; label: string }[] = [
+  { value: "all", label: "全部" },
+  { value: "chat", label: "对话" },
+  { value: "remote", label: "远程" },
+  { value: "room", label: "聊天室" },
+];
+const loadFilter = (): Filter => {
+  const v = localStorage.getItem(FILTER_KEY);
+  return FILTERS.some((f) => f.value === v) ? (v as Filter) : "all";
+};
 
 export function OverviewPage({ activePane, activeFiles, enter }: { activePane: string | null; activeFiles: string | null; enter?: string }) {
   const { overview } = useLive();
-  const [tab, setTab] = useState<Tab>("projects");
+  // 筛选只决定显示哪几类，分组仍然按项目；归档是右上角的小图标，点开看归档
+  const [filter, setFilterState] = useState<Filter>(loadFilter);
+  const setFilter = (f: Filter) => {
+    localStorage.setItem(FILTER_KEY, f);
+    setFilterState(f);
+  };
+  const [archive, setArchive] = useState(false);
   const [showHidden, setShowHidden] = useState(false);
   const [adding, setAdding] = useState(false);
   const [settings, setSettings] = useState(false);
@@ -99,26 +116,27 @@ export function OverviewPage({ activePane, activeFiles, enter }: { activePane: s
   }
 
   // 空会话只放在「DeepSeek 对话」总览里，不塞进项目/未归属列表。
-  const visible = (s: Session) => (s.kind !== "harness" || !s.title.startsWith("空会话")) && (showHidden || !s.hidden);
+  const baseVisible = (s: Session) => (s.kind !== "harness" || !s.title.startsWith("空会话")) && (showHidden || !s.hidden);
+  const visible = (s: Session) => baseVisible(s) && matchesFilter(s, filter);
   const hiddenCount = [...overview.projects.flatMap((p) => p.sessions), ...overview.unassigned].filter((s) => s.hidden).length;
   const unassigned = overview.unassigned.filter(visible);
+  // 各类的数量（不受当前筛选影响），显示在筛选按钮上
+  const allSessions = [...overview.projects.flatMap((p) => p.sessions), ...overview.unassigned].filter(baseVisible);
+  const countOf = (c: Category) => allSessions.filter((s) => categoryOf(s) === c).length;
   const archivedCount = overview.archived.length + overview.projects.filter((p) => p.archived).length;
 
   return (
     <div className={cn("flex min-h-0 flex-1 flex-col", enter)}>
       {/* 左边切换列表，右边操作。放不下一行时（侧栏、手机）操作按钮换到上面单独一行（wrap-reverse），切换标签不被挤掉字 */}
       <header className="flex flex-wrap-reverse items-center gap-x-1 gap-y-1.5 px-3 pt-[calc(0.75rem+env(safe-area-inset-top))] pb-2">
-        <Tabs value={tab} onValueChange={(v) => setTab(v as Tab)} className="min-w-[13rem] flex-1">
+        <Tabs value={filter} onValueChange={(v) => { setFilter(v as Filter); setArchive(false); }} className="min-w-[13rem] flex-1">
           <TabsList className="w-full">
-            <TabsTrigger value="projects">项目</TabsTrigger>
-            <TabsTrigger value="unassigned">
-              未归属
-              {unassigned.length > 0 && <Count n={unassigned.length} />}
-            </TabsTrigger>
-            <TabsTrigger value="archived">
-              归档
-              {archivedCount > 0 && <Count n={archivedCount} />}
-            </TabsTrigger>
+            {FILTERS.map((f) => (
+              <TabsTrigger key={f.value} value={f.value}>
+                {f.label}
+                {(f.value === "chat" || f.value === "remote") && countOf(f.value) > 0 && <Count n={countOf(f.value)} />}
+              </TabsTrigger>
+            ))}
           </TabsList>
         </Tabs>
         <div className="ml-auto flex shrink-0 items-center">
@@ -127,6 +145,10 @@ export function OverviewPage({ activePane, activeFiles, enter }: { activePane: s
               <MorphIcon icon={showHidden ? Eye : EyeOff} />
             </IconAction>
           )}
+          <IconAction label={archive ? "返回会话列表" : `归档（${archivedCount}）`} onClick={() => setArchive(!archive)} className={cn("relative", archive && "bg-accent")}>
+            <ArchiveIcon />
+            {archivedCount > 0 && !archive && <span className="absolute -top-0.5 -right-0.5 min-w-3.5 rounded-full bg-foreground/15 px-1 text-center text-[9px] leading-3.5 tabular-nums">{archivedCount}</span>}
+          </IconAction>
           {ccswitch?.installed && (
             <IconAction label="CC Switch：用量、切换供应商" onClick={() => openCcSwitch()}>
               <ArrowRightLeftIcon />
@@ -152,18 +174,51 @@ export function OverviewPage({ activePane, activeFiles, enter }: { activePane: s
 
       <div className="min-h-0 flex-1 overflow-y-auto px-2 pb-[calc(1.5rem+env(safe-area-inset-bottom))]">
         {/* 切换标签时内容轻轻上浮（key 变了才重新播放） */}
-        <div key={tab} className="motion-rise">
-          {tab === "projects" && (
-            <ProjectsTab overview={overview} visible={visible} activePane={activePane} activeFiles={activeFiles} onAdd={() => setAdding(true)} />
+        <div key={archive ? "archive" : filter} className="motion-rise">
+          {archive ? (
+            <ArchivedTab overview={overview} />
+          ) : filter === "room" ? (
+            <RoomsEntry />
+          ) : (
+            <>
+              <ProjectsTab
+                overview={overview}
+                visible={visible}
+                activePane={activePane}
+                activeFiles={activeFiles}
+                onAdd={() => setAdding(true)}
+                hideEmpty={filter !== "all"}
+                categories={filter === "all"}
+                tempCount={unassigned.length}
+              />
+              {/* 没绑项目的、随手用一下的会话放在最下面的「临时」里 */}
+              {(filter === "all" || unassigned.length > 0) && (
+                <section className="mt-4 rounded-xl border border-dashed border-border/70 p-1.5" aria-label="临时">
+                  <div className="flex items-center gap-1.5 px-2 py-1 text-sm font-semibold">
+                    临时<span className="text-xs font-normal text-muted-foreground">没绑项目的，用完可以直接归档</span>
+                  </div>
+                  <UnassignedTab sessions={unassigned} activePane={activePane} />
+                </section>
+              )}
+            </>
           )}
-          {tab === "unassigned" && <UnassignedTab sessions={unassigned} activePane={activePane} />}
-          {tab === "archived" && <ArchivedTab overview={overview} />}
         </div>
       </div>
 
       <AddProjectDialog open={adding} onOpenChange={setAdding} />
       <SettingsDialog open={settings} onOpenChange={setSettings} />
     </div>
+  );
+}
+
+/** 聊天室目前还在单独页面里，第三阶段并进侧栏；先放一个入口。 */
+function RoomsEntry() {
+  return (
+    <SectionEmpty icon={<MessagesSquareIcon />} title="AI 聊天室" description="让 Claude、Codex 等一起讨论。聊天室暂时在单独页面里，之后会并进这里，和项目里的对话一起显示。">
+      <Button size="sm" onClick={openChatRoom}>
+        打开聊天室
+      </Button>
+    </SectionEmpty>
   );
 }
 
@@ -260,6 +315,12 @@ function ProjectsTab(props: {
   activePane: string | null;
   activeFiles: string | null;
   onAdd: () => void;
+  /** 筛选下没有会话的项目不显示。 */
+  hideEmpty?: boolean;
+  /** 「全部」时项目里按对话/远程分小节。 */
+  categories?: boolean;
+  /** 「临时」里匹配当前筛选的会话数：项目里没有、但临时里有时，不再显示「没有会话」。 */
+  tempCount?: number;
 }) {
   const sort = useProjectSort();
   const [touch] = useState(isTouchDevice);
@@ -271,7 +332,8 @@ function ProjectsTab(props: {
   const projects = sortProjects(props.overview.projects, sort);
   const orderKey = projects.map((p) => p.id).join(",");
   useEffect(() => setOptimistic(null), [orderKey]);
-  const shown = optimistic ? optimistic.map((id) => projects.find((p) => p.id === id)).filter((p): p is ProjectView => !!p) : projects;
+  const ordered = optimistic ? optimistic.map((id) => projects.find((p) => p.id === id)).filter((p): p is ProjectView => !!p) : projects;
+  const shown = props.hideEmpty ? ordered.filter((p) => p.sessions.some(props.visible)) : ordered;
 
   const sensors = useSensors(
     useSensor(PointerSensor, { activationConstraint: { distance: 6 } }),
@@ -289,6 +351,10 @@ function ProjectsTab(props: {
     });
   };
 
+  if (props.hideEmpty && shown.length === 0) {
+    if ((props.tempCount ?? 0) > 0) return null;
+    return <SectionEmpty icon={<InboxIcon />} title="这一类下没有会话" description="切到「全部」可以看到所有项目。" />;
+  }
   if (projects.length === 0) {
     return (
       <SectionEmpty icon={<FolderOpenIcon />} title="还没有项目" description="新建一个项目，或导入 herdr 里正在使用的文件夹。">
@@ -308,6 +374,7 @@ function ProjectsTab(props: {
       activePane={props.activePane}
       filesOpen={props.activeFiles === p.id}
       drag={drag}
+      categories={props.categories}
     />
   );
   return (
@@ -372,6 +439,7 @@ function ProjectGroup(props: {
   activePane: string | null;
   filesOpen: boolean;
   drag?: DragHandle;
+  categories?: boolean;
 }) {
   const { project, sessions, activePane, drag } = props;
   const { overview } = useLive();
@@ -475,9 +543,20 @@ function ProjectGroup(props: {
         </button>
       ) : (
         <div ref={rowsRef} className="flex flex-col gap-0.5">
-          {sorted.map((s) => (
-            <SessionRow key={s.paneId} session={s} project={project} active={s.paneId === activePane} />
-          ))}
+          {(["chat", "remote"] as Category[]).map((c) => {
+            const rows = sorted.filter((s) => categoryOf(s) === c);
+            if (rows.length === 0) return null;
+            // 只有一类时不加小节标题；两类都有才分开标出来
+            const label = props.categories && sorted.some((s) => categoryOf(s) !== c);
+            return (
+              <div key={c} className="flex flex-col gap-0.5">
+                {label && <div className="px-2 pt-1 text-[11px] font-medium text-muted-foreground">{CATEGORY_LABEL[c]}</div>}
+                {rows.map((s) => (
+                  <SessionRow key={s.paneId} session={s} project={project} active={s.paneId === activePane} />
+                ))}
+              </div>
+            );
+          })}
         </div>
       )}
       <AgentPickerDialog open={pickingAgent} onOpenChange={setPickingAgent} agents={availableAgents}
@@ -835,7 +914,7 @@ function UnassignedTab({ sessions, activePane }: { sessions: Session[]; activePa
       <div className="flex flex-col gap-0.5">
         <div className="flex justify-end px-2 pb-1">{starters}</div>
         {picker}
-        <SectionEmpty icon={<InboxIcon />} title="没有未归属的会话" description="不在任何项目文件夹里启动的会话会出现在这里，也可以点上方图标在主目录里新开。" />
+        <SectionEmpty icon={<InboxIcon />} title="没有临时会话" description="不绑项目、随手用一下的会话会出现在这里，点上面的 + 在主目录里新开一个。" />
       </div>
     );
   }
