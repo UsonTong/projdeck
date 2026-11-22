@@ -26,7 +26,7 @@ import { findClaudeTranscript, parseClaudeRecords, type ClaudeParseContext } fro
 import { MediaStore, collapseById } from "./media.ts";
 import { listSlashCommands, type SlashCommand } from "./commands.ts";
 import { herdrAgentName } from "./herdr/agentName.ts";
-import { BACKFILL_PROMPT, DESCRIPTION_PLACEHOLDER, PROJECT_FILE, addTask, completeTask, ensureProjectDocs, filledDescription, hasOpenTask, introPrompt, renderRoomsBlock, renderServersBlock, taskPrompt } from "./projects/projectDoc.ts";
+import { BACKFILL_PROMPT, DESCRIPTION_PLACEHOLDER, PROJECT_FILE, addTask, completeTask, ensureProjectDocs, filledDescription, hasOpenTask, introPrompt, renderRoomsBlock, renderServersBlock, startTask, taskPrompt } from "./projects/projectDoc.ts";
 import { dialogText, fingerprintOf, looksLikeMenu, parseActivity, parsePrompt, planChoice } from "./screens/prompt.ts";
 import { listCodexRollouts, matchCodexRollouts, parseCodexRecords, type CodexRollout } from "./transcript/codex.ts";
 import { findPiSession, parsePiRecords, piSessionId } from "./transcript/pi.ts";
@@ -103,6 +103,8 @@ function lastActivity(kind: SessionKind, conversationId: string | null, cwd: str
     return null;
   }
 }
+
+const KIND_NAMES: Record<string, string> = { claude: "Claude", codex: "Codex", harness: "DeepSeek", agy: "Antigravity" };
 
 export class ProjdeckService {
   private readonly config: Config;
@@ -832,7 +834,7 @@ export class ProjdeckService {
     const file = join(project.path, PROJECT_FILE);
     if (!existsSync(file)) throw httpError(404, "项目文件夹里还没有 PROJECT.md");
     const next = completeTask(readFileSync(file, "utf8"), String(title ?? ""), summary ? String(summary).slice(0, 300) : undefined);
-    if (next === null) throw httpError(404, "待办里没有找到这条任务");
+    if (next === null) throw httpError(404, "进行中和待办里都没有找到这条任务");
     writeFileSync(file, next);
   }
 
@@ -843,6 +845,10 @@ export class ProjdeckService {
     const exists = existsSync(file) && hasOpenTask(readFileSync(file, "utf8"), String(title ?? "").trim());
     if (!exists) this.addProjectTask(id, title, note); // 已经在待办里的（从列表里点「交给」）不重复加
     const { paneId } = await this.startSession(id, kind);
+    // 交给 agent 的这一刻起就是「进行中」
+    const cur = readFileSync(file, "utf8");
+    const doing = startTask(cur, String(title).trim().slice(0, 200), KIND_NAMES[kind] ?? kind);
+    if (doing !== null && doing !== cur) writeFileSync(file, doing);
     for (let i = 0; i < 40; i++) {
       const { session } = await this.lookup(paneId);
       if (session.status === "idle" || session.status === "done") break;

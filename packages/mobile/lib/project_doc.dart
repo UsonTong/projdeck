@@ -20,10 +20,11 @@ String? extractSection(String md, String heading) {
 /// 去掉托管块的标记注释，显示时用。
 String stripMarkers(String md) => md.replaceAll(RegExp(r'<!--\s*/?projdeck:[\w-]+\s*-->\n?'), '');
 
-/// 任务记录「待办」里还没做的条数（`- [ ]` 开头的行）。
+/// 任务记录里还没做完的条数：「待办」里 `- [ ]` 开头的行，加上「进行中」里的条目。
 int countOpenTasks(String md) {
   final todo = extractSection(md, '### 待办') ?? '';
-  return todo.split('\n').where((l) => RegExp(r'^\s*[-*]\s+\[ \]').hasMatch(l)).length;
+  final n = todo.split('\n').where((l) => RegExp(r'^\s*[-*]\s+\[ \]').hasMatch(l)).length;
+  return n + parseTasks(md).doing.length;
 }
 
 /// 「远程协助 · 机器名」是远程对话，其余是普通对话（和网页端 sessionCategory.ts 一致）。
@@ -35,8 +36,15 @@ class TaskItem {
   final String text;
   final bool done;
   final String? date;
-  const TaskItem(this.text, {this.done = false, this.date});
+
+  /// 进行中条目末尾「（谁在做，日期 开始）」里的谁和日期。
+  final String? who;
+  final String? since;
+  const TaskItem(this.text, {this.done = false, this.date, this.who, this.since, this.doing = false});
+  final bool doing;
 }
+
+typedef Tasks = ({List<TaskItem> todo, List<TaskItem> doing, List<TaskItem> done});
 
 final _doneEntry = RegExp(r'^(\d{4}-\d{2}-\d{2}(?:[～~-]\d{1,2}(?:-\d{1,2})?)?)\s*[：:]\s*(.*)$');
 
@@ -44,14 +52,23 @@ final _doneEntry = RegExp(r'^(\d{4}-\d{2}-\d{2}(?:[～~-]\d{1,2}(?:-\d{1,2})?)?)
 String plain(String s) => s.replaceAll('**', '').replaceAll('`', '').trim();
 
 /// 任务记录里的待办（`- [ ]`，勾了的算完成）和已完成条目。「说明：」这种备注行不算。
-({List<TaskItem> todo, List<TaskItem> done}) parseTasks(String md) {
+Tasks parseTasks(String md) {
   final todo = <TaskItem>[];
+  final doing = <TaskItem>[];
   final done = <TaskItem>[];
   for (final line in (extractSection(md, '### 待办') ?? '').split('\n')) {
     final m = RegExp(r'^\s*[-*]\s+\[( |x|X)\]\s+(.*\S)\s*$').firstMatch(line);
     if (m == null) continue;
     final checked = m.group(1) != ' ';
     (checked ? done : todo).add(TaskItem(m.group(2)!, done: checked));
+  }
+  for (final line in (extractSection(md, '### 进行中') ?? '').split('\n')) {
+    final m = RegExp(r'^\s*[-*]\s+(?:\[[ ~xX]\]\s+)?(.*\S)\s*$').firstMatch(line);
+    if (m == null) continue;
+    final body = m.group(1)!;
+    if (RegExp(r'^说明[：:]').hasMatch(body) || body.startsWith('（暂无）')) continue;
+    final w = RegExp(r'^(.*?)（([^（）]*?)[，,]\s*(\d{4}-\d{2}-\d{2})\s*开始）$').firstMatch(body);
+    doing.add(w != null ? TaskItem(w.group(1)!, doing: true, who: w.group(2), since: w.group(3)) : TaskItem(body, doing: true));
   }
   for (final line in (extractSection(md, '### 已完成') ?? '').split('\n')) {
     final m = RegExp(r'^\s*[-*]\s+(.*\S)\s*$').firstMatch(line);
@@ -61,12 +78,12 @@ String plain(String s) => s.replaceAll('**', '').replaceAll('`', '').trim();
     final d = _doneEntry.firstMatch(body);
     done.add(TaskItem(d != null ? d.group(2)! : body, done: true, date: d?.group(1)));
   }
-  return (todo: todo, done: done);
+  return (todo: todo, doing: doing, done: done);
 }
 
 /// 完成进度：已完成 / 全部；没有任务时返回 null。
-({int done, int total, int percent})? taskProgress(({List<TaskItem> todo, List<TaskItem> done}) t) {
-  final total = t.todo.length + t.done.length;
+({int done, int total, int percent})? taskProgress(Tasks t) {
+  final total = t.todo.length + t.doing.length + t.done.length;
   if (total == 0) return null;
   return (done: t.done.length, total: total, percent: (t.done.length / total * 100).round());
 }

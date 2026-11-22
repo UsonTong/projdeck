@@ -237,7 +237,7 @@ class _InfoCard extends StatelessWidget {
   final Widget child;
   final VoidCallback? onMore;
   final String moreText;
-  const _InfoCard({required this.icon, required this.title, required this.child, this.onMore, this.moreText = '全部'});
+  const _InfoCard({super.key, required this.icon, required this.title, required this.child, this.onMore, this.moreText = '全部'});
 
   @override
   Widget build(BuildContext context) {
@@ -299,6 +299,20 @@ class _TaskRow extends StatelessWidget {
   final Widget? trailing;
   const _TaskRow(this.t, {this.trailing});
 
+  Widget _icon(Palette p) {
+    if (t.doing) {
+      return SizedBox(
+        width: 17,
+        height: 17,
+        child: Padding(
+          padding: const EdgeInsets.all(1.5),
+          child: CircularProgressIndicator(strokeWidth: 2, color: p.working),
+        ),
+      );
+    }
+    return Icon(t.done ? Icons.check_circle_rounded : Icons.radio_button_unchecked_rounded, size: 17, color: t.done ? p.done : p.mutedFg);
+  }
+
   @override
   Widget build(BuildContext context) {
     final p = Palette.of(context);
@@ -307,10 +321,7 @@ class _TaskRow extends StatelessWidget {
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Padding(
-            padding: const EdgeInsets.only(top: 2),
-            child: Icon(t.done ? Icons.check_circle_rounded : Icons.radio_button_unchecked_rounded, size: 17, color: t.done ? p.done : p.mutedFg),
-          ),
+          Padding(padding: const EdgeInsets.only(top: 2), child: _icon(p)),
           const SizedBox(width: 8),
           Expanded(
             child: Column(
@@ -324,6 +335,8 @@ class _TaskRow extends StatelessWidget {
                     child: Text(t.date!, style: TextStyle(fontSize: 11, color: p.mutedFg)),
                   ),
                 Text(plain(t.text), maxLines: 3, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13.5, height: 1.4)),
+                if (t.who != null || t.since != null)
+                  Text([?t.who, if (t.since != null) '${t.since} 开始'].join(' · '), style: TextStyle(fontSize: 11.5, color: p.mutedFg)),
               ],
             ),
           ),
@@ -430,10 +443,14 @@ class _OverviewTabState extends State<_OverviewTab> {
   Widget build(BuildContext context) {
     final p = Palette.of(context);
     final project = widget.project;
-    final tasks = widget.doc == null ? (todo: <TaskItem>[], done: <TaskItem>[]) : parseTasks(widget.doc!);
+    final tasks = widget.doc == null ? (todo: <TaskItem>[], doing: <TaskItem>[], done: <TaskItem>[]) : parseTasks(widget.doc!);
     final progress = taskProgress(tasks);
     final servers = widget.doc == null ? <ServerItem>[] : parseServerItems(widget.doc!);
     final recent = tasks.done.reversed.take(4).toList();
+    final workingTitles = [
+      for (final s in project.sessions)
+        if (s.status == SessionStatus.working) s.title,
+    ];
     return ListView(
       padding: const EdgeInsets.all(12),
       children: [
@@ -506,6 +523,38 @@ class _OverviewTabState extends State<_OverviewTab> {
             child: Padding(padding: EdgeInsets.all(24), child: CircularProgressIndicator(strokeWidth: 2)),
           )
         else ...[
+          if (tasks.doing.isNotEmpty || workingTitles.isNotEmpty)
+            _InfoCard(
+              key: const Key('doing-card'),
+              icon: Icons.autorenew_rounded,
+              title: '正在进行 ${tasks.doing.length + workingTitles.length}',
+              onMore: () => widget.onTab(4),
+              moreText: '任务',
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  for (final t in tasks.doing) _TaskRow(t),
+                  for (final title in workingTitles)
+                    Padding(
+                      padding: const EdgeInsets.only(bottom: 6),
+                      child: Row(
+                        children: [
+                          Icon(Icons.chat_bubble_outline_rounded, size: 16, color: p.mutedFg),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Text(
+                              '对话在工作：$title',
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(fontSize: 13, color: p.mutedFg),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                ],
+              ),
+            ),
           _InfoCard(
             icon: Icons.checklist_rounded,
             title: '任务进度',
@@ -521,7 +570,10 @@ class _OverviewTabState extends State<_OverviewTab> {
                         children: [
                           Text('${progress.percent}%', style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w700)),
                           const SizedBox(width: 8),
-                          Text('已完成 ${progress.done} / 共 ${progress.total}', style: TextStyle(fontSize: 12, color: p.mutedFg)),
+                          Text(
+                            '已完成 ${progress.done} / 共 ${progress.total}${tasks.doing.isEmpty ? '' : '（进行中 ${tasks.doing.length}）'}',
+                            style: TextStyle(fontSize: 12, color: p.mutedFg),
+                          ),
                         ],
                       ),
                       const SizedBox(height: 8),
@@ -1145,6 +1197,21 @@ class _TasksTab extends StatelessWidget {
   final VoidCallback onChanged;
   const _TasksTab({required this.project, required this.doc, required this.exists, required this.onChanged});
 
+  /// 进行中每一行右边：标记完成。
+  Widget _doingActions(BuildContext context, TaskItem t) {
+    final app = AppScope.read(context);
+    return IconButton(
+      key: Key('complete-${t.text}'),
+      tooltip: '标记完成',
+      visualDensity: VisualDensity.compact,
+      icon: const Icon(Icons.check_rounded, size: 20),
+      onPressed: () async {
+        final ok = await run(context, () => app.api.completeTask(project.id, t.text).then((_) => true), success: '已移到已完成');
+        if (ok == true) onChanged();
+      },
+    );
+  }
+
   /// 待办每一行右边：交给 agent、标记完成。
   Widget _todoActions(BuildContext context, TaskItem t) {
     final app = AppScope.read(context);
@@ -1254,7 +1321,7 @@ class _TasksTab extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = Palette.of(context);
     if (doc == null) return const Center(child: CircularProgressIndicator(strokeWidth: 2));
-    final tasks = exists ? parseTasks(doc!) : (todo: <TaskItem>[], done: <TaskItem>[]);
+    final tasks = exists ? parseTasks(doc!) : (todo: <TaskItem>[], doing: <TaskItem>[], done: <TaskItem>[]);
     final progress = taskProgress(tasks);
     final newButton = Padding(
       padding: const EdgeInsets.only(bottom: 10),
@@ -1312,6 +1379,13 @@ class _TasksTab extends StatelessWidget {
             ],
           ),
         ),
+        if (tasks.doing.isNotEmpty)
+          _InfoCard(
+            key: const Key('doing-tasks'),
+            icon: Icons.autorenew_rounded,
+            title: '进行中 ${tasks.doing.length}',
+            child: Column(children: [for (final t in tasks.doing) _TaskRow(t, trailing: _doingActions(context, t))]),
+          ),
         if (tasks.todo.isNotEmpty)
           _InfoCard(
             icon: Icons.radio_button_unchecked_rounded,

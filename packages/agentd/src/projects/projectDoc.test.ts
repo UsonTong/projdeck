@@ -137,3 +137,30 @@ test("提示词：任务、提醒、开场白都带着关键约定", () => {
   const i = introPrompt("骑车网", "/home/x/Projects/qichewang");
   assert.ok(i.includes("/home/x/Projects/qichewang/PROJECT.md") && i.includes("已读") && i.includes("不要把密码"));
 });
+
+import { startTask } from "./projectDoc.ts";
+
+test("进行中：开始 → 从待办挪到进行中；完成 → 从进行中挪到已完成，不带「谁、日期 开始」", () => {
+  let d = renderProjectDoc({ name: "x", description: "测试项目" });
+  d = addTask(d, "修登录超时")!;
+  d = addTask(d, "做支付")!;
+  const doing = startTask(d, "修登录超时", "Claude", "2026-11-22")!;
+  assert.match(doing, /### 进行中\n\n- \[~\] 修登录超时（Claude，2026-11-22 开始）/);
+  assert.doesNotMatch(doing.split("### 进行中")[0]!, /修登录超时/, "待办里不再有它");
+  assert.equal(startTask(doing, "修登录超时", "Codex", "2026-11-23"), doing, "已经在进行中，不重复");
+  assert.equal(hasOpenTask(doing, "修登录超时"), true);
+  const done = completeTask(doing, "修登录超时", "改了 auth.ts", "2026-11-23")!;
+  assert.match(done, /- 2026-11-23：修登录超时（改了 auth.ts）/);
+  assert.doesNotMatch(done.split("### 待办")[1]!, /\[~\]/);
+  assert.match(done.split("### 进行中")[1]!.split("### 已完成")[0]!, /（暂无）/, "进行中空了放回占位");
+  assert.equal(hasOpenTask(done, "修登录超时"), false);
+});
+
+test("进行中：旧 PROJECT.md 没有这一节也能开始（补在已完成前面）；agent 手写的无 [~] 条目也能完成", () => {
+  const old = "# x\n\n## 任务记录\n\n### 待办\n\n- [ ] 做支付\n\n### 已完成\n\n（暂无）\n";
+  const d = startTask(old, "做支付", "DeepSeek", "2026-11-22")!;
+  assert.match(d, /### 待办\n\n（暂无）\n\n### 进行中\n\n- \[~\] 做支付（DeepSeek，2026-11-22 开始）\n\n### 已完成/);
+  const hand = "## 任务记录\n\n### 待办\n\n（暂无）\n\n### 进行中\n\n- 手写的一条\n\n### 已完成\n\n（暂无）\n";
+  assert.match(completeTask(hand, "手写的一条", undefined, "2026-11-22")!, /- 2026-11-22：手写的一条/);
+  assert.equal(startTask("# 没有任务记录", "x", "Claude"), null);
+});

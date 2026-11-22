@@ -110,7 +110,7 @@ function Choice(props: { selected: boolean; onSelect: () => void; children: Reac
 }
 
 /** 待办每一行右边的操作：交给 agent、标记完成。 */
-export function TodoActions({ project, title, onChanged }: { project: ProjectView; title: string; onChanged?: () => void }) {
+export function TodoActions({ project, title, onChanged, doing }: { project: ProjectView; title: string; onChanged?: () => void; /** 进行中的任务：已经有人在做，只给「标记完成」。 */ doing?: boolean }) {
   const [busy, setBusy] = useState(false);
   const run = async (fn: () => Promise<unknown>) => {
     setBusy(true);
@@ -125,6 +125,7 @@ export function TodoActions({ project, title, onChanged }: { project: ProjectVie
   };
   return (
     <div className="flex shrink-0 items-center gap-0.5">
+      {!doing && (
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
           <Button size="icon-sm" variant="ghost" disabled={busy} aria-label={`交给 agent：${title}`} title="交给 agent 去做">
@@ -140,6 +141,7 @@ export function TodoActions({ project, title, onChanged }: { project: ProjectVie
           ))}
         </DropdownMenuContent>
       </DropdownMenu>
+      )}
       <Button
         size="icon-sm"
         variant="ghost"

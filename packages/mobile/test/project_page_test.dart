@@ -1,4 +1,3 @@
-
 import 'package:flutter/material.dart';
 import 'package:projdeck/chat_rooms.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -120,11 +119,12 @@ class FakeOps extends ChatRoomOps {
   Future<void> delete(String name) async => log.add('delete $name');
 }
 
-Future<FakeApi> mount(WidgetTester t, Project pr, {FakeOps? chat}) async {
+Future<FakeApi> mount(WidgetTester t, Project pr, {FakeOps? chat, String? doc}) async {
   SharedPreferences.setMockInitialValues({});
   final prefs = await SharedPreferences.getInstance();
   final conn = Connection(Uri.parse('http://127.0.0.1:1'), 'k');
   final api = FakeApi(conn);
+  if (doc != null) api.doc = doc;
   final state = AppState(conn, prefs, api: api)
     ..overview = Overview.fromJson({
       'projects': [_toJson(pr)],
@@ -198,8 +198,48 @@ const full = '''## 服务器与连接
 ## 其他
 ''';
 
+const doingMd = '''## 任务记录
+### 待办
+- [ ] 做支付
+
+### 进行中
+- [~] 修登录超时（Claude，2026-11-22 开始）
+- 手写的一条
+
+### 已完成
+- 2026-11-20：签合同
+''';
+
 void main() {
   overviewTests();
+  test('进行中：解析谁和日期、手写条目也算，计入进度和未完成数', () {
+    final t = parseTasks(doingMd);
+    expect(t.doing.map((x) => (x.text, x.who, x.since)), [('修登录超时', 'Claude', '2026-11-22'), ('手写的一条', null, null)]);
+    expect(taskProgress(t), (done: 1, total: 4, percent: 25));
+    expect(countOpenTasks(doingMd), 3);
+    expect(parseTasks('# 没有').doing, isEmpty);
+  });
+
+  testWidgets('概览：有「正在进行」卡片（进行中的任务 + 正在工作的对话）', (t) async {
+    await mount(t, project(), doc: doingMd);
+    expect(find.byKey(const Key('doing-card')), findsOneWidget);
+    expect(find.text('正在进行 3'), findsOneWidget, reason: '2 条进行中 + 1 个在工作的对话（修登录）');
+    expect(find.textContaining('修登录超时'), findsOneWidget);
+    expect(find.textContaining('Claude · 2026-11-22 开始'), findsOneWidget);
+    expect(find.textContaining('对话在工作：修登录'), findsOneWidget);
+  });
+
+  testWidgets('任务栏：进行中单独一组，只给「标记完成」，不能再交给 agent', (t) async {
+    final api = await mount(t, project(), doc: doingMd);
+    await openTab(t, '任务');
+    expect(find.byKey(const Key('doing-tasks')), findsOneWidget);
+    expect(find.byKey(const Key('hand-off-修登录超时')), findsNothing);
+    await t.tap(find.byKey(const Key('complete-修登录超时')));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 500));
+    expect(api.posts.any((p) => p.contains('/tasks/complete') && p.contains('修登录超时')), true);
+  });
+
   test('任务解析：待办、勾掉的算完成、已完成带日期、「说明」行不算', () {
     final t = parseTasks(full);
     expect(t.todo.map((x) => x.text), ['向甲方要服务器', '做支付']);

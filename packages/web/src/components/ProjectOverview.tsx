@@ -78,6 +78,22 @@ function TodoRow({ t, actions }: { t: TaskItem; actions?: ReactNode }) {
   );
 }
 
+/** 进行中的一条：转圈图标，后面是谁在做、从哪天开始。 */
+function DoingRow({ t, actions }: { t: TaskItem; actions?: ReactNode }) {
+  return (
+    <li className="flex items-start gap-2 text-sm">
+      <Spinner className="mt-0.5 size-4 shrink-0 text-status-working" />
+      <span className="min-w-0 flex-1">
+        <span className="line-clamp-2 [overflow-wrap:anywhere]" title={plain(t.text)}>
+          {plain(t.text)}
+        </span>
+        {(t.who || t.since) && <span className="text-xs text-muted-foreground">{[t.who, t.since && `${t.since} 开始`].filter(Boolean).join(" · ")}</span>}
+      </span>
+      {actions}
+    </li>
+  );
+}
+
 function DoneRow({ t }: { t: TaskItem }) {
   return (
     <li className="flex items-start gap-2 text-sm">
@@ -97,6 +113,8 @@ export function OverviewDashboard(props: {
   project: ProjectView;
   doc: { content: string | null; exists: boolean };
   counts: { chats: number; remotes: number; working: number; blocked: number };
+  /** 现在正在工作的对话（标题），和「进行中」任务一起显示在「正在进行」里。 */
+  workingSessions?: string[];
   rooms: string[];
   onSettings: () => void;
   onTab: (tab: string) => void;
@@ -106,7 +124,7 @@ export function OverviewDashboard(props: {
   const purposes = useRoomPurposes();
   const [expanded, setExpanded] = useState(false);
   const [showDoc, setShowDoc] = useState(false);
-  const tasks = doc.content ? parseTasks(doc.content) : { todo: [], done: [] };
+  const tasks = doc.content ? parseTasks(doc.content) : { todo: [], doing: [], done: [] };
   const progress = taskProgress(tasks);
   const servers = doc.content ? parseServerItems(doc.content) : [];
   const machines = project.machines ?? [];
@@ -137,6 +155,30 @@ export function OverviewDashboard(props: {
         <Spinner className="mx-auto my-6 text-muted-foreground" />
       ) : (
         <div className="grid gap-3 md:grid-cols-2">
+          {(tasks.doing.length > 0 || (props.workingSessions?.length ?? 0) > 0) && (
+            <Card
+              icon={<Spinner />}
+              title={`正在进行 ${tasks.doing.length + (props.workingSessions?.length ?? 0)}`}
+              className="border-status-working/30 md:col-span-2"
+              action={
+                <button className="text-xs text-muted-foreground hover:text-foreground" onClick={() => props.onTab("tasks")}>
+                  任务 →
+                </button>
+              }
+            >
+              <ul className="flex flex-col gap-2">
+                {tasks.doing.map((t, i) => (
+                  <DoingRow key={`t${i}`} t={t} />
+                ))}
+                {(props.workingSessions ?? []).map((title, i) => (
+                  <li key={`s${i}`} className="flex items-start gap-2 text-sm text-muted-foreground">
+                    <MessagesSquareIcon className="mt-0.5 size-4 shrink-0" />
+                    <span className="min-w-0 flex-1 truncate">对话在工作：{title}</span>
+                  </li>
+                ))}
+              </ul>
+            </Card>
+          )}
           <Card
             icon={<ListChecksIcon />}
             title="任务进度"
@@ -152,6 +194,7 @@ export function OverviewDashboard(props: {
                   <span className="text-2xl font-semibold tabular-nums">{progress.percent}%</span>
                   <span className="text-xs text-muted-foreground">
                     已完成 {progress.done} / 共 {progress.total}
+                    {tasks.doing.length > 0 && `（进行中 ${tasks.doing.length}）`}
                   </span>
                 </div>
                 <ProgressBar percent={progress.percent} />
@@ -259,9 +302,15 @@ export function TasksPanel(props: { project: ProjectView; content: string | null
             <span className="text-3xl font-semibold tabular-nums">{progress.percent}%</span>
             <span className="text-sm text-muted-foreground">
               已完成 {progress.done} / 共 {progress.total}
+              {tasks.doing.length > 0 && `（进行中 ${tasks.doing.length}）`}
             </span>
           </div>
           <ProgressBar percent={progress.percent} />
+        </Card>
+      )}
+      {tasks.doing.length > 0 && (
+        <Card icon={<Spinner />} title={`进行中 ${tasks.doing.length}`} className="border-status-working/30">
+          <ul className="flex flex-col gap-2">{tasks.doing.map((t, i) => <DoingRow key={i} t={t} actions={<TodoActions project={props.project} title={t.text} onChanged={props.onChanged} doing />} />)}</ul>
         </Card>
       )}
       {tasks.todo.length > 0 && (

@@ -60,3 +60,12 @@ import { plain } from "./projectDoc.ts";
 test("卡片里显示纯文字：去掉 ** 和 ` 标记", () => {
   assert.equal(plain("改 `docs/qa/x.md` 里的 **重点**"), "改 docs/qa/x.md 里的 重点");
 });
+
+test("进行中：解析谁、哪天开始；手写条目也算；算进进度和未完成数", () => {
+  const md = "## 任务记录\n\n### 待办\n\n- [ ] 做支付\n\n### 进行中\n\n- [~] 修登录超时（Claude，2026-11-22 开始）\n- 手写的一条\n\n### 已完成\n\n- 2026-11-20：签合同\n";
+  const t = parseTasks(md);
+  assert.deepEqual(t.doing.map((x) => [x.text, x.who, x.since]), [["修登录超时", "Claude", "2026-11-22"], ["手写的一条", undefined, undefined]]);
+  assert.deepEqual(taskProgress(t), { done: 1, total: 4, percent: 25 });
+  assert.equal(countOpenTasks(md), 3);
+  assert.deepEqual(parseTasks("# 没有进行中").doing, []);
+});

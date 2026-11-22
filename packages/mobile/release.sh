@@ -8,6 +8,8 @@ export ANDROID_HOME="${ANDROID_HOME:-$HOME/.cache/moyu-android-sdk}" JAVA_HOME="
 # 版本号用发布时间（2026 年起的分钟数），每次发布都比上一次大，手机才会当作升级
 build=$(( ($(date +%s) - 1767225600) / 60 ))
 flutter build apk --release --target-platform android-arm64 --build-number "$build"
+# Gradle 后台进程（最多占 8G 内存）打完包就关掉，下次打包多花几秒启动
+(cd android && ./gradlew --stop) >/dev/null 2>&1 || true
 out="$HOME/.cache/projdeck/android"
 mkdir -p "$out"
 cp build/app/outputs/flutter-apk/app-release.apk "$out/projdeck.apk.tmp"
