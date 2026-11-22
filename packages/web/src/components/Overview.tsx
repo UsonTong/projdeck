@@ -31,7 +31,7 @@ import {
 } from "@dnd-kit/core";
 import { arrayMove, SortableContext, useSortable, verticalListSortingStrategy } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -58,6 +58,7 @@ import { formatDateTime, useTimeZone } from "@/lib/time";
 import { cn } from "@/lib/utils";
 import { api } from "../api.ts";
 import { useLive } from "../live.ts";
+import { roomLabel, selectRoom, useChatChannels, useCurrentRoom } from "../lib/chatChannels.ts";
 import { CATEGORY_LABEL, categoryOf, matchesFilter, type Category, type Filter } from "../lib/sessionCategory.ts";
 import { useFlip } from "../lib/flip.ts";
 import { openCcSwitch, openChatRoom, openDeepSeek, openDevices, openFiles, openHarness, openSession } from "../router.ts";
@@ -129,7 +130,12 @@ export function OverviewPage({ activePane, activeFiles, enter }: { activePane: s
     <div className={cn("flex min-h-0 flex-1 flex-col", enter)}>
       {/* 左边切换列表，右边操作。放不下一行时（侧栏、手机）操作按钮换到上面单独一行（wrap-reverse），切换标签不被挤掉字 */}
       <header className="flex flex-wrap-reverse items-center gap-x-1 gap-y-1.5 px-3 pt-[calc(0.75rem+env(safe-area-inset-top))] pb-2">
-        <Tabs value={filter} onValueChange={(v) => { setFilter(v as Filter); setArchive(false); }} className="min-w-[13rem] flex-1">
+        <Tabs value={filter} onValueChange={(v) => {
+            setFilter(v as Filter);
+            setArchive(false);
+            // 切到「聊天室」时右边直接显示聊天室页面
+            if (v === "room" && location.hash !== "#/chat") openChatRoom();
+          }} className="min-w-[13rem] flex-1">
           <TabsList className="w-full">
             {FILTERS.map((f) => (
               <TabsTrigger key={f.value} value={f.value}>
@@ -178,7 +184,10 @@ export function OverviewPage({ activePane, activeFiles, enter }: { activePane: s
           {archive ? (
             <ArchivedTab overview={overview} />
           ) : filter === "room" ? (
-            <RoomsEntry />
+            <div className="flex flex-col gap-2 px-1 pt-1">
+              <RoomRows />
+              <p className="px-2 text-xs text-muted-foreground">点开一个聊天室，右边显示房间；新建房间、加 agent 在右边的聊天室页面里。</p>
+            </div>
           ) : (
             <>
               <ProjectsTab
@@ -197,6 +206,7 @@ export function OverviewPage({ activePane, activeFiles, enter }: { activePane: s
                   <div className="flex items-center gap-1.5 px-2 py-1 text-sm font-semibold">
                     临时<span className="text-xs font-normal text-muted-foreground">没绑项目的，用完可以直接归档</span>
                   </div>
+                  {filter === "all" && <RoomRows />}
                   <UnassignedTab sessions={unassigned} activePane={activePane} />
                 </section>
               )}
@@ -211,14 +221,42 @@ export function OverviewPage({ activePane, activeFiles, enter }: { activePane: s
   );
 }
 
-/** 聊天室目前还在单独页面里，第三阶段并进侧栏；先放一个入口。 */
-function RoomsEntry() {
+const subscribeHash = (cb: () => void) => {
+  window.addEventListener("hashchange", cb);
+  return () => window.removeEventListener("hashchange", cb);
+};
+const inChatRoute = () => location.hash === "#/chat";
+
+/** 聊天室当成对话来显示：每个房间一行，点开在右边打开该房间（和会话行一样的样子）。 */
+function RoomRows() {
+  const { channels, online, connected } = useChatChannels();
+  const onChat = useSyncExternalStore(subscribeHash, inChatRoute);
+  const current = useCurrentRoom();
   return (
-    <SectionEmpty icon={<MessagesSquareIcon />} title="AI 聊天室" description="让 Claude、Codex 等一起讨论。聊天室暂时在单独页面里，之后会并进这里，和项目里的对话一起显示。">
-      <Button size="sm" onClick={openChatRoom}>
-        打开聊天室
-      </Button>
-    </SectionEmpty>
+    <div className="flex flex-col gap-0.5" role="list" aria-label="聊天室">
+      {channels.map((ch) => {
+        const active = onChat && current === ch;
+        return (
+          <div role="listitem" key={ch} className={cn("relative flex items-center gap-2.5 rounded-lg px-2 py-1.5 transition-colors hover:bg-accent/60", active && "bg-accent hover:bg-accent")}>
+            <div className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-secondary text-muted-foreground">
+              <MessagesSquareIcon className="size-[18px]" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <button
+                className="block w-full truncate text-left text-sm after:absolute after:inset-0"
+                onClick={() => {
+                  selectRoom(ch);
+                  openChatRoom();
+                }}
+              >
+                AI 聊天室 · {roomLabel(ch)}
+              </button>
+              <div className="truncate text-xs text-muted-foreground">{!connected ? "连接中…" : online > 0 ? `聊天室 · ${online} 个 agent 在线` : "聊天室 · 没有 agent 在线"}</div>
+            </div>
+          </div>
+        );
+      })}
+    </div>
   );
 }
 

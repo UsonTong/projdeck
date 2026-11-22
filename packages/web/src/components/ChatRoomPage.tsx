@@ -32,6 +32,7 @@ import { AgentIcon } from "./AgentIcon.tsx";
 import { confirmDialog } from "./Confirm.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { useStickToBottom } from "./useStickToBottom.ts";
+import { announceRoom, onRoomSelected } from "@/lib/chatChannels.ts";
 
 /** 聊天室里的一条消息（agentchattr 的消息格式）。 */
 interface Msg {
@@ -117,6 +118,15 @@ export function ChatRoomPage() {
   roomRef.current = room;
   const wsRef = useRef<WebSocket | null>(null);
   const input = useRef<HTMLTextAreaElement>(null);
+  // 侧栏点了某个聊天室：页面已经打开时直接切过去
+  useEffect(
+    () =>
+      onRoomSelected((r) => {
+        if (r && r !== roomRef.current) switchTo(r);
+      }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [],
+  );
   const { ref: scroller, atBottom, scrollToBottom } = useStickToBottom<HTMLDivElement>([msgs, typing, room]);
 
   useEffect(() => {
@@ -269,6 +279,7 @@ export function ChatRoomPage() {
     setRoom(r);
     roomRef.current = r;
     localStorage.setItem(ROOM_PREF, r);
+    announceRoom(r); // 侧栏的聊天室列表跟着高亮
     setUnread((u) => {
       const next = { ...u };
       delete next[r];
