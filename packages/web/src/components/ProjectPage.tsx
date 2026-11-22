@@ -16,6 +16,7 @@ import { openFiles, openProject, openSession } from "../router.ts";
 import { RoomList, RoomNameDialog, useGroupedRooms } from "./ChatRoomList.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { BoundMachines } from "./ProjectMachines.tsx";
+import { OverviewDashboard, TasksPanel } from "./ProjectOverview.tsx";
 import { AgentPickerDialog, SessionRow } from "./Overview.tsx";
 import { ProjectSettingsDialog } from "./ProjectSettings.tsx";
 
@@ -128,11 +129,20 @@ export function ProjectPage({ projectId, tab }: { projectId: string; tab: string
 
       <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3 pb-[calc(1.5rem+env(safe-area-inset-bottom))]">
         <div className="mx-auto flex max-w-3xl flex-col gap-3">
-          {current === "overview" && <Overview project={project} doc={doc} onSettings={() => setSettings(true)} />}
+          {current === "overview" && (
+            <Overview
+              project={project}
+              doc={doc}
+              rooms={rooms}
+              counts={{ chats: by("chat").length, remotes: by("remote").length, working: sessions.filter((s) => s.status === "working").length, blocked: sessions.filter((s) => s.status === "blocked").length }}
+              onSettings={() => setSettings(true)}
+              onTab={(t) => openProject(project.id, t)}
+            />
+          )}
           {current === "chats" && <Chats project={project} sessions={by("chat")} />}
           {current === "remote" && <Remote project={project} sessions={by("remote")} />}
           {current === "rooms" && <Rooms project={project} rooms={rooms} />}
-          {current === "tasks" && <Tasks content={doc.content} exists={doc.exists} />}
+          {current === "tasks" && <TasksPanel content={doc.content} exists={doc.exists} />}
         </div>
       </div>
       <ProjectSettingsDialog project={project} open={settings} onOpenChange={setSettings} />
@@ -140,7 +150,21 @@ export function ProjectPage({ projectId, tab }: { projectId: string; tab: string
   );
 }
 
-function Overview({ project, doc, onSettings }: { project: ProjectView; doc: ReturnType<typeof useProjectDoc>; onSettings: () => void }) {
+function Overview({
+  project,
+  doc,
+  rooms,
+  counts,
+  onSettings,
+  onTab,
+}: {
+  project: ProjectView;
+  doc: ReturnType<typeof useProjectDoc>;
+  rooms: string[];
+  counts: { chats: number; remotes: number; working: number; blocked: number };
+  onSettings: () => void;
+  onTab: (tab: string) => void;
+}) {
   // 旧项目：让 Claude 读项目、把简介、服务器、已完成和待办补进 PROJECT.md；新开的对话会出现在「对话」栏里
   const [filling, setFilling] = useState(false);
   const fill = async () => {
@@ -155,41 +179,24 @@ function Overview({ project, doc, onSettings }: { project: ProjectView; doc: Ret
       setFilling(false);
     }
   };
-  return (
-    <>
-      {!project.description ? (
-        <div role="alert" className="flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/5 p-3 text-sm">
-          <TriangleAlertIcon className="mt-0.5 size-4 shrink-0 text-amber-500" />
-          <div className="flex-1">
-            <div className="font-medium">这个项目还没有描述</div>
-            <div className="text-muted-foreground">可以让 Claude 读项目自动补全（简介、服务器怎么连、已完成和待办），也可以自己写几句。补完后项目文件夹里会有 PROJECT.md，agent 开工前会先读它。</div>
-          </div>
-          <div className="flex shrink-0 flex-col gap-1.5">
-            <Button size="sm" disabled={filling} onClick={() => void fill()}>
-              {filling ? <Spinner /> : null}让 Claude 补全
-            </Button>
-            <Button size="sm" variant="outline" onClick={onSettings}>
-              自己写
-            </Button>
-          </div>
-        </div>
-      ) : (
-        <p className="rounded-lg border bg-secondary/30 p-3 text-sm leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">{project.description}</p>
-      )}
-      {doc.content === null ? (
-        <Spinner className="mx-auto my-6 text-muted-foreground" />
-      ) : doc.exists ? (
-        <div className="rounded-lg border p-3">
-          <div className="mb-2 flex items-center gap-1.5 text-xs text-muted-foreground">
-            <FileTextIcon className="size-3.5" /> PROJECT.md（agent 做完事会在「任务记录」里写；每 8 秒刷新）
-          </div>
-          <Markdown text={stripMarkers(doc.content)} className="text-sm" />
-        </div>
-      ) : project.description ? (
-        <p className="text-sm text-muted-foreground">项目文件夹里还没有 PROJECT.md。在设置里点一次「保存」就会生成。</p>
-      ) : null}
-    </>
-  );
+  const banner = !project.description ? (
+    <div role="alert" className="flex items-start gap-2 rounded-lg border border-amber-500/40 bg-amber-500/5 p-3 text-sm">
+      <TriangleAlertIcon className="mt-0.5 size-4 shrink-0 text-amber-500" />
+      <div className="flex-1">
+        <div className="font-medium">这个项目还没有描述</div>
+        <div className="text-muted-foreground">可以让 Claude 读项目自动补全（简介、服务器怎么连、已完成和待办），也可以自己写几句。补完后项目文件夹里会有 PROJECT.md，agent 开工前会先读它。</div>
+      </div>
+      <div className="flex shrink-0 flex-col gap-1.5">
+        <Button size="sm" disabled={filling} onClick={() => void fill()}>
+          {filling ? <Spinner /> : null}让 Claude 补全
+        </Button>
+        <Button size="sm" variant="outline" onClick={onSettings}>
+          自己写
+        </Button>
+      </div>
+    </div>
+  ) : null;
+  return <OverviewDashboard project={project} doc={doc} counts={counts} rooms={rooms} onSettings={onSettings} onTab={onTab} banner={banner} />;
 }
 
 function useStartSession(project: ProjectView) {
@@ -280,16 +287,5 @@ function Rooms({ project, rooms }: { project: ProjectView; rooms: string[] }) {
       )}
       <RoomNameDialog mode="create" projectId={project.id} open={creating} onOpenChange={setCreating} />
     </>
-  );
-}
-
-function Tasks({ content, exists }: { content: string | null; exists: boolean }) {
-  if (content === null) return <Spinner className="mx-auto my-6 text-muted-foreground" />;
-  const section = exists ? extractSection(content, "## 任务记录") : null;
-  if (!section) return <p className="rounded-lg border border-dashed p-6 text-center text-sm text-muted-foreground">PROJECT.md 里还没有「任务记录」。在项目设置里保存一次描述就会生成。</p>;
-  return (
-    <div className="rounded-lg border p-3">
-      <Markdown text={stripMarkers(section)} className="text-sm" />
-    </div>
   );
 }
