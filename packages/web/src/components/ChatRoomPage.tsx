@@ -3,13 +3,10 @@ import {
   ArrowDownIcon,
   ArrowLeftIcon,
   ArrowUpIcon,
-  CheckIcon,
+  LinkIcon,
   MessagesSquareIcon,
-  MoreHorizontalIcon,
   PauseCircleIcon,
-  PencilIcon,
   PlusIcon,
-  XIcon,
 } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 import { toast } from "sonner";
@@ -29,7 +26,6 @@ import { cn } from "@/lib/utils";
 import { useLive, useWide } from "../live.ts";
 import { openSession } from "../router.ts";
 import { AgentIcon } from "./AgentIcon.tsx";
-import { confirmDialog } from "./Confirm.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { useStickToBottom } from "./useStickToBottom.ts";
 import { announceRoom, onRoomSelected } from "@/lib/chatChannels.ts";
@@ -108,9 +104,6 @@ export function ChatRoomPage() {
   const [rooms, setRooms] = useState<string[]>([GENERAL]);
   const [room, setRoom] = useState(() => localStorage.getItem(ROOM_PREF) || GENERAL);
   const [unread, setUnread] = useState<Record<string, number>>({});
-  /** 新建 / 改名的输入框：确认（服务端 settings 回来后切过去）之前一直显示。 */
-  const [editing, setEditing] = useState<{ mode: "create" | "rename"; value: string } | null>(null);
-  const [menu, setMenu] = useState(false);
   /** 「新建 agent」对话框：选类型、起名字，agentd 去 herdr 里启动一个。 */
   const [adding, setAdding] = useState<{ base: ChatAgentBase; name: string } | null>(null);
   const [addingBusy, setAddingBusy] = useState(false);
@@ -318,42 +311,11 @@ export function ChatRoomPage() {
     });
   };
 
-  /** 提交新建 / 改名；名字不合法或重名时留在输入框里继续改。 */
-  const submitEditing = () => {
-    if (!editing) return;
-    const name = editing.value.trim().toLowerCase();
-    if (!name) return setEditing(null);
-    if (!ROOM_NAME.test(name)) {
-      toast.error("名字只能用中文、字母、数字、- 和 _，不能有空格，最多 20 个字");
-      return;
-    }
-    const clash = rooms.includes(name) && !(editing.mode === "rename" && name === room);
-    if (clash) {
-      toast.error(`已经有叫「${name}」的聊天室了`);
-      return;
-    }
-    const ws = wsRef.current;
-    if (ws?.readyState !== WebSocket.OPEN) return;
-    if (editing.mode === "create") {
-      pendingRoom.current = name;
-      ws.send(JSON.stringify({ type: "channel_create", name }));
-    } else {
-      ws.send(JSON.stringify({ type: "channel_rename", old_name: room, new_name: name }));
-    }
-    setEditing(null);
-  };
-
-  const removeRoom = async () => {
-    setMenu(false);
-    if (room === GENERAL) return;
-    const ok = await confirmDialog({
-      title: `删除聊天室「${room}」？`,
-      description: "这个聊天室里的聊天记录会一起删除。agent 自己会话里的内容不受影响。",
-      action: "删除",
-      destructive: true,
-    });
-    if (!ok) return;
-    wsRef.current?.send(JSON.stringify({ type: "channel_delete", name: room }));
+  const openAdd = (mode: "new" | "existing") => {
+    setAddMode(mode);
+    setPickedPane(null);
+    setSessionQuery("");
+    setAdding({ base: "claude", name: "" });
   };
 
   const online = agents.filter((a) => a.online);
@@ -377,118 +339,17 @@ export function ChatRoomPage() {
           </div>
           <div className="truncate text-xs text-muted-foreground">{status}</div>
         </div>
-      </header>
-
-      {/* 聊天室切换：点一下切换；输入框出现时新建 / 改名 */}
-      <div className="flex items-center gap-1.5 overflow-x-auto border-b px-2 py-1.5 [scrollbar-width:none]">
-        {editing ? (
-          <div className="flex min-w-64 flex-1 items-center gap-1">
-            <input
-              autoFocus
-              aria-label={editing.mode === "create" ? "新聊天室的名字" : "聊天室的新名字"}
-              value={editing.value}
-              onChange={(e) => setEditing({ ...editing, value: e.target.value })}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" && !e.nativeEvent.isComposing) submitEditing();
-                if (e.key === "Escape") setEditing(null);
-              }}
-              placeholder={editing.mode === "create" ? "新聊天室的名字（可以用中文）" : "新的名字"}
-              className="h-7 min-w-0 flex-1 rounded-md border bg-card px-2 text-[13px] outline-none focus-visible:ring-2 focus-visible:ring-ring/50"
-            />
-            <Button size="icon-sm" variant="ghost" aria-label="确定" onClick={submitEditing}>
-              <CheckIcon />
+        {connected && (
+          <div className="flex shrink-0 items-center gap-1.5">
+            <Button size="sm" variant="outline" onClick={() => openAdd("new")} aria-label="新建 AI">
+              <PlusIcon /> <span className="hidden sm:inline">新建 AI</span>
             </Button>
-            <Button size="icon-sm" variant="ghost" aria-label="取消" onClick={() => setEditing(null)}>
-              <XIcon />
+            <Button size="sm" variant="outline" onClick={() => openAdd("existing")} aria-label="拉取已有会话">
+              <LinkIcon /> <span className="hidden sm:inline">拉取已有会话</span>
             </Button>
           </div>
-        ) : (
-          <>
-            {rooms.map((r) => (
-              <button
-                key={r}
-                onClick={() => switchTo(r)}
-                className={cn(
-                  "inline-flex shrink-0 items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[13px] transition-colors",
-                  r === room ? "border-primary/40 bg-primary/10 text-foreground" : "text-muted-foreground hover:bg-accent",
-                )}
-              >
-                {roomLabel(r)}
-                {r !== room && (unread[r] ?? 0) > 0 && (
-                  <span className="rounded-full bg-status-blocked px-1.5 text-[10px] leading-4 text-white tabular-nums">{unread[r]}</span>
-                )}
-              </button>
-            ))}
-            <button
-              className="inline-flex shrink-0 items-center gap-0.5 rounded-full border border-dashed px-2 py-0.5 text-[13px] text-muted-foreground transition-colors hover:bg-accent"
-              onClick={() => setEditing({ mode: "create", value: "" })}
-            >
-              <PlusIcon className="size-3.5" /> 新建
-            </button>
-            {room !== GENERAL && (
-              <div className="relative shrink-0">
-                <button
-                  aria-label="管理这个聊天室"
-                  className="inline-flex size-6 items-center justify-center rounded-full border text-muted-foreground transition-colors hover:bg-accent"
-                  onClick={() => setMenu((m) => !m)}
-                >
-                  <MoreHorizontalIcon className="size-4" />
-                </button>
-                {menu && (
-                  <>
-                    <div className="fixed inset-0 z-10" onClick={() => setMenu(false)} />
-                    <div className="absolute top-7 right-0 z-20 w-36 overflow-hidden rounded-md border bg-popover py-1 text-[13px] shadow-md">
-                      <button
-                        className="flex w-full items-center gap-2 px-3 py-1.5 text-left hover:bg-accent"
-                        onClick={() => {
-                          setMenu(false);
-                          setEditing({ mode: "rename", value: room });
-                        }}
-                      >
-                        <PencilIcon className="size-3.5" /> 改名
-                      </button>
-                      <button className="flex w-full items-center gap-2 px-3 py-1.5 text-left text-destructive hover:bg-accent" onClick={() => void removeRoom()}>
-                        <XIcon className="size-3.5" /> 删除聊天室
-                      </button>
-                    </div>
-                  </>
-                )}
-              </div>
-            )}
-          </>
         )}
-      </div>
-
-      {/* 一个 agent 都没有时也要显示这一行：「+ 新 agent」是唯一能把第一个 agent 加进来的入口 */}
-      {connected && (
-        <div className="flex flex-wrap gap-x-4 gap-y-1 border-b px-3 py-1.5 text-xs">
-          {agents.map((a) => {
-            const thinking = a.busy || typing.has(a.name);
-            return (
-              <span key={a.name} className={cn("inline-flex items-center gap-1.5", !a.online && "text-muted-foreground")}>
-                <span
-                  className={cn(
-                    "size-2 rounded-full",
-                    !a.online ? "bg-muted-foreground/40" : thinking ? "animate-pulse bg-status-working" : "bg-status-done",
-                  )}
-                />
-                {thinking ? `${a.label} 思考中` : a.label}
-              </span>
-            );
-          })}
-          <button
-            className="inline-flex items-center gap-0.5 rounded-full border border-dashed px-2 text-[11px] text-muted-foreground transition-colors hover:bg-accent"
-            onClick={() => {
-              setAddMode("new");
-              setPickedPane(null);
-              setSessionQuery("");
-              setAdding({ base: "claude", name: "" });
-            }}
-          >
-            <PlusIcon className="size-3" /> 新 agent
-          </button>
-        </div>
-      )}
+      </header>
 
       {paused && (
         <div className="flex items-center gap-2 border-b bg-status-blocked/10 px-3 py-1.5 text-sm">

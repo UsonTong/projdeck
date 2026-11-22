@@ -20,3 +20,10 @@ test("无关事件不改变状态；房间显示名", () => {
   assert.equal(roomLabel("general"), "大厅");
   assert.equal(roomLabel("小程序"), "# 小程序");
 });
+
+import { ROOM_NAME, normalizeRoomName } from "./chatChannels.ts";
+test("房间名规则：中文/字母/数字开头，可含 - _，最多 20 个字，不能有空格", () => {
+  for (const ok of ["小程序", "a", "排障-2", "dev_1"]) assert.ok(ROOM_NAME.test(ok), ok);
+  for (const bad of ["", " a", "a b", "-a", "一二三四五六七八九十一二三四五六七八九十多"]) assert.ok(!ROOM_NAME.test(bad), JSON.stringify(bad));
+  assert.equal(normalizeRoomName("  Dev "), "dev");
+});

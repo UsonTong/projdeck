@@ -118,6 +118,12 @@ export const api = {
   notifyTest: () => request<void>("POST", "/api/notify/test").then(() => undefined),
   /** 在聊天室里新建一个 agent 实例，name 为空就保留 claude-2 这样的默认名。 */
   createChatAgent: (base: "claude" | "codex" | "agy" | "deepseek", name: string) => request<void>("POST", "/api/chat/agents", { base, name }),
+  /** 聊天室属于哪个项目（房间名 → 项目 id；没记录的是临时的）。 */
+  chatRoomProjects: () => request<{ projects: Record<string, string> }>("GET", "/api/chat/rooms"),
+  setChatRoomProject: (room: string, projectId: string | null) =>
+    request<{ ok: true }>("PUT", `/api/chat/rooms/${encodeURIComponent(room)}/project`, { projectId }),
+  chatRoomRenamed: (room: string, to: string) => request<{ ok: true }>("POST", `/api/chat/rooms/${encodeURIComponent(room)}/renamed`, { to }),
+  chatRoomDeleted: (room: string) => request<{ ok: true }>("DELETE", `/api/chat/rooms/${encodeURIComponent(room)}`),
   /** 把已经存在的会话拉进聊天室：聊天室里 @ 这个名字，消息就转发给那个会话。 */
   attachChatSession: (pane: string, name: string) => request<void>("POST", "/api/chat/agents", { base: "session", name, pane }),
   rename: (paneId: string, label: string | null) => request("POST", `${pane(paneId)}/rename`, { label }),

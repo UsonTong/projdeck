@@ -48,6 +48,7 @@ import { RemoteAssist } from "./remoteAssist.ts";
 import { CcSwitch } from "./ccswitch.ts";
 import { NotifyStream } from "./notifyStream.ts";
 import { ChatRoomRelay } from "./chatroom.ts";
+import { ChatRoomProjects } from "./chatRooms.ts";
 import { CcSwitchBridge, type CcSwitchEvent } from "./ccswitchBridge.ts";
 import { readUsage } from "./ccswitchUsage.ts";
 import { registerHarnessWeb } from "./harness/webProxy.ts";
@@ -435,6 +436,24 @@ export async function buildServer(config: Config, service: ProjdeckService, herd
   // AI 聊天室（agentchattr）的中转，见 chatroom.ts；和其他接口一样要求已登录
   const chatRoom = new ChatRoomRelay(config.chatroomUrl, (m) => app.log.info(m));
   app.get("/ws/chat", { websocket: true }, (socket, req) => chatRoom.attach(socket, String(req.headers["user-agent"] ?? "")));
+
+  // 聊天室属于哪个项目（没记录的是临时的）；房间本身的增删改名在聊天室里，这里只记归属
+  const roomProjects = new ChatRoomProjects();
+  app.get("/api/chat/rooms", async () => ({ projects: roomProjects.all() }));
+  app.put<{ Params: { name: string }; Body: { projectId?: string | null } }>("/api/chat/rooms/:name/project", async (req) => {
+    const projectId = req.body?.projectId ?? null;
+    if (projectId) service.assertProjectExists(projectId);
+    roomProjects.set(req.params.name, projectId);
+    return { ok: true };
+  });
+  app.post<{ Params: { name: string }; Body: { to?: string } }>("/api/chat/rooms/:name/renamed", async (req) => {
+    roomProjects.rename(req.params.name, String(req.body?.to ?? ""));
+    return { ok: true };
+  });
+  app.delete<{ Params: { name: string } }>("/api/chat/rooms/:name", async (req) => {
+    roomProjects.forget(req.params.name);
+    return { ok: true };
+  });
 
   /** 能在聊天室里新建的 agent 类型。agy / deepseek 经 projdeck 转发，各自占一个 projdeck 会话。 */
   const CHAT_AGENT_BASES = new Set(["claude", "codex", "agy", "deepseek", "session"]);

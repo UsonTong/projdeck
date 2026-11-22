@@ -675,6 +675,11 @@ export class ProjdeckService {
     if (!REMOTE_ASSIST_KINDS.includes(session.kind)) throw httpError(400, "远程协助目前只支持 Claude Code、Codex、DeepSeek 和 Antigravity 的对话");
   }
 
+  /** 项目不存在时抛出 404。 */
+  assertProjectExists(projectId: string): void {
+    this.store.getProject(projectId);
+  }
+
   /** 能拉进聊天室的已有会话：经 projdeck 转发消息，所以只要是能收消息、能读回复的 AI 对话。 */
   async assertChatAttachable(paneId: string): Promise<void> {
     if (!paneId) throw httpError(400, "没有指定要拉进聊天室的会话");

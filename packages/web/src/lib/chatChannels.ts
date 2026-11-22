@@ -116,3 +116,18 @@ export function onRoomSelected(cb: (room: string) => void): () => void {
   window.addEventListener(ROOM_EVENT, on);
   return () => window.removeEventListener(ROOM_EVENT, on);
 }
+
+// ---- 房间的增删改名：经同一条连接发给聊天室服务 ----
+
+/** 房间名：中文、字母、数字、- 和 _，不能有空格，最多 20 个字（和聊天室服务一致）。 */
+export const ROOM_NAME = /^[\p{L}\p{N}][\p{L}\p{N}_-]{0,19}$/u;
+export const normalizeRoomName = (raw: string): string => raw.trim().toLowerCase();
+
+function sendRoomOp(msg: Record<string, unknown>): boolean {
+  if (ws?.readyState !== WebSocket.OPEN) return false;
+  ws.send(JSON.stringify(msg));
+  return true;
+}
+export const createChannel = (name: string): boolean => sendRoomOp({ type: "channel_create", name });
+export const renameChannel = (from: string, to: string): boolean => sendRoomOp({ type: "channel_rename", old_name: from, new_name: to });
+export const deleteChannel = (name: string): boolean => sendRoomOp({ type: "channel_delete", name });
