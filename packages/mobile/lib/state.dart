@@ -40,7 +40,8 @@ class AppState extends ChangeNotifier with WidgetsBindingObserver {
   final Map<String, PaneTranscript> transcripts = {};
   bool _disposed = false;
 
-  AppState(this.conn, this.prefs) : api = Api(conn), theme = _cachedTheme(prefs) {
+  /// api 可以换成假的（测试用，不真的发网络请求）；正常使用不传。
+  AppState(this.conn, this.prefs, {Api? api}) : api = api ?? Api(conn), theme = _cachedTheme(prefs) {
     WidgetsBinding.instance.addObserver(this);
     _connect();
     refreshTheme();
