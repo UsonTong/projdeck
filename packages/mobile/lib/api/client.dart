@@ -107,6 +107,7 @@ class Api {
   Future<dynamic> get(String path) => _send('GET', path);
   Future<dynamic> post(String path, [Object? body]) => _send('POST', path, body ?? {});
   Future<dynamic> patch(String path, Object body) => _send('PATCH', path, body);
+  Future<dynamic> put(String path, Object body) => _send('PUT', path, body);
   Future<dynamic> delete(String path) => _send('DELETE', path);
 
   static String pane(String paneId) => '/api/sessions/${Uri.encodeComponent(paneId)}';
@@ -134,6 +135,16 @@ class Api {
   /// 建任务并交给一个新开的 agent；返回新对话的 id。
   Future<String> startTask(String projectId, String title, SessionKind kind, {String? note}) async =>
       (await post('/api/projects/${Uri.encodeComponent(projectId)}/tasks/start', {'title': title, 'kind': kind.name, 'note': ?note}))['paneId'];
+
+  Future<void> completeTask(String projectId, String title) => post('/api/projects/${Uri.encodeComponent(projectId)}/tasks/complete', {'title': title});
+
+  /// 旧项目补档案：新开一个 Claude 对话读项目、补全 PROJECT.md；返回新对话的 id。
+  Future<String> backfillProjectDocs(String projectId) async => (await post('/api/projects/${Uri.encodeComponent(projectId)}/backfill-docs'))['paneId'];
+
+  Future<void> setChatRoomPurpose(String room, String purpose) async => put('/api/chat/rooms/${Uri.encodeComponent(room)}/purpose', {'purpose': purpose});
+  Future<void> setChatRoomProject(String room, String? projectId) async => put('/api/chat/rooms/${Uri.encodeComponent(room)}/project', {'projectId': projectId});
+  Future<void> chatRoomRenamed(String room, String to) => post('/api/chat/rooms/${Uri.encodeComponent(room)}/renamed', {'to': to});
+  Future<void> chatRoomDeleted(String room) async => delete('/api/chat/rooms/${Uri.encodeComponent(room)}');
 
   /// 项目文件夹里的 PROJECT.md（不存在时 exists 为 false）。
   Future<({bool exists, String content})> projectDoc(String id) async {

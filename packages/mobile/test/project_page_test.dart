@@ -1,4 +1,6 @@
+
 import 'package:flutter/material.dart';
+import 'package:projdeck/chat_rooms.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:projdeck/api/client.dart';
 import 'package:projdeck/api/models.dart';
@@ -35,16 +37,37 @@ const md = '''# 骑车网
 class FakeApi extends Api {
   FakeApi(super.conn);
   final posts = <String>[];
+  final calls = <String>[];
+
+  @override
+  Future<dynamic> put(String path, Object body) async {
+    calls.add('PUT $path $body');
+    return <String, dynamic>{};
+  }
+
+  @override
+  Future<dynamic> patch(String path, Object body) async {
+    calls.add('PATCH $path $body');
+    return <String, dynamic>{};
+  }
+
+  @override
+  Future<dynamic> delete(String path) async {
+    calls.add('DELETE $path');
+    return <String, dynamic>{};
+  }
 
   @override
   Future<dynamic> post(String path, [Object? body]) async {
     posts.add('$path $body');
     return <String, dynamic>{'paneId': 'new-pane'};
   }
+
   bool docExists = true;
   String doc = md;
   List<Map<String, dynamic>> online = [
     {'id': 'm1', 'name': 'DESKTOP-A', 'os': 'windows/amd64', 'rustdeskId': '111'},
+    {'id': 'm3', 'name': '新客户机', 'os': 'windows/amd64', 'rustdeskId': '333'},
   ];
 
   @override
@@ -77,14 +100,47 @@ Project project({String? description = '共享单车小程序'}) => Project.from
   ],
 });
 
-Future<FakeApi> mount(WidgetTester t, Project pr) async {
+/// 假的聊天室操作：不连网，只记下做了什么（真的 ws 协议在 chat_rooms_test.dart 里单独测）。
+class FakeOps extends ChatRoomOps {
+  FakeOps() : super(() => throw UnimplementedError());
+  final rooms = ['general', '小程序', '别的'];
+  final log = <String>[];
+
+  @override
+  Future<List<String>> channels() async => [...rooms];
+  @override
+  Future<void> create(String name) async {
+    log.add('create $name');
+    rooms.add(name);
+  }
+
+  @override
+  Future<void> rename(String from, String to) async => log.add('rename $from $to');
+  @override
+  Future<void> delete(String name) async => log.add('delete $name');
+}
+
+Future<FakeApi> mount(WidgetTester t, Project pr, {FakeOps? chat}) async {
   SharedPreferences.setMockInitialValues({});
   final prefs = await SharedPreferences.getInstance();
   final conn = Connection(Uri.parse('http://127.0.0.1:1'), 'k');
   final api = FakeApi(conn);
-  final state = AppState(conn, prefs, api: api)..overview = Overview.fromJson({'projects': [_toJson(pr)], 'unassigned': [], 'archived': []});
+  final state = AppState(conn, prefs, api: api)
+    ..overview = Overview.fromJson({
+      'projects': [_toJson(pr)],
+      'unassigned': [],
+      'archived': [],
+    });
   addTearDown(state.dispose);
-  await t.pumpWidget(AppScope(state: state, child: MaterialApp(theme: buildTheme(Palette.from(TerminalTheme.fallback)), home: const ProjectPage(projectId: 'qcw'))));
+  await t.pumpWidget(
+    AppScope(
+      state: state,
+      child: MaterialApp(
+        theme: buildTheme(Palette.from(TerminalTheme.fallback)),
+        home: ProjectPage(projectId: 'qcw', chatOps: chat),
+      ),
+    ),
+  );
   await t.pump();
   await t.pump(const Duration(milliseconds: 50));
   return api;
@@ -98,7 +154,9 @@ Map<String, dynamic> _toJson(Project p) => {
   'archived': false,
   'defaultAgent': 'claude',
   'description': ?p.description,
-  'machines': [for (final m in p.machines) {'id': m.id, 'name': m.name, 'os': m.os, 'rustdeskId': m.rustdeskId}],
+  'machines': [
+    for (final m in p.machines) {'id': m.id, 'name': m.name, 'os': m.os, 'rustdeskId': m.rustdeskId},
+  ],
   'sessions': [
     for (final s in p.sessions) {'paneId': s.paneId, 'kind': s.kind.name, 'status': s.status.name, 'title': s.title},
   ],
@@ -156,7 +214,13 @@ void main() {
 
   test('服务器条目：标题、内容、图标', () {
     final s = parseServerItems(full);
-    expect(s.map((x) => (x.label, x.icon)), [('生产服务器', ServerIconKind.server), ('代码仓库', ServerIconKind.repo), ('本机开发', ServerIconKind.dev), ('部署方式', ServerIconKind.deploy), ('测试环境演练', ServerIconKind.test)]);
+    expect(s.map((x) => (x.label, x.icon)), [
+      ('生产服务器', ServerIconKind.server),
+      ('代码仓库', ServerIconKind.repo),
+      ('本机开发', ServerIconKind.dev),
+      ('部署方式', ServerIconKind.deploy),
+      ('测试环境演练', ServerIconKind.test),
+    ]);
     expect(s[1].text, startsWith('https://github.com/x/y'));
     expect(plain('改 `a.md` 的 **重点**'), '改 a.md 的 重点');
   });
@@ -179,7 +243,11 @@ void main() {
     await mount(t, project());
     final tabs = find.byKey(const Key('project-tabs'));
     for (final label in ['概览', '对话 1', '远程 1', '聊天室 1', '任务 2']) {
-      expect(find.descendant(of: tabs, matching: find.text(label)), findsOneWidget, reason: label);
+      expect(
+        find.descendant(of: tabs, matching: find.text(label)),
+        findsOneWidget,
+        reason: label,
+      );
     }
   });
 
@@ -223,6 +291,86 @@ void main() {
     expect(find.text('# 小程序'), findsOneWidget);
     expect(find.text('讨论小程序开发'), findsOneWidget);
     expect(find.text('# 别的'), findsNothing);
+  });
+
+  testWidgets('手机上绑定机器：勾选在线的机器 → 保存 → PATCH 项目 machines（带上原有的）', (t) async {
+    final api = await mount(t, project());
+    await openTab(t, '远程');
+    await t.tap(find.byKey(const Key('bind-machines')));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 500));
+    await t.tap(find.byKey(const Key('bind-m3')));
+    await t.pump();
+    await t.tap(find.byKey(const Key('bind-save')));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 500));
+    final c = api.calls.firstWhere((x) => x.startsWith('PATCH /api/projects/qcw'), orElse: () => '');
+    expect(c, allOf(contains('m3'), contains('m1'), contains('m2')), reason: api.calls.join('\n'));
+  });
+
+  testWidgets('手机上解绑机器：点解绑 → 确认 → machines 里去掉它', (t) async {
+    final api = await mount(t, project());
+    await openTab(t, '远程');
+    await t.tap(find.byKey(const Key('unbind-m2')));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 500));
+    await t.tap(find.text('解绑').last);
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 500));
+    final c = api.calls.firstWhere((x) => x.startsWith('PATCH /api/projects/qcw'), orElse: () => '');
+    expect(c, contains('m1'), reason: api.calls.join('\n'));
+    expect(c, isNot(contains('m2')));
+  });
+
+  testWidgets('手机上新建聊天室：名字 + 用途必填 → 建房间、记用途、归到这个项目', (t) async {
+    final chat = FakeOps();
+    final api = await mount(t, project(), chat: chat);
+    await openTab(t, '聊天室');
+    await t.tap(find.byKey(const Key('new-room')));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 500));
+    await t.enterText(find.byKey(const Key('room-name')), '支付');
+    await t.tap(find.byKey(const Key('room-create')));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 500));
+    expect(chat.log, isEmpty, reason: '没写用途不创建');
+    await t.enterText(find.byKey(const Key('room-purpose')), '讨论支付对接');
+    await t.tap(find.byKey(const Key('room-create')));
+    await t.pump();
+    for (var i = 0; i < 6; i++) {
+      await t.pump(const Duration(milliseconds: 200));
+    }
+    expect(chat.log.contains('create 支付'), true);
+    expect(api.calls.any((c) => c.contains('/rooms/%E6%94%AF%E4%BB%98/purpose') && c.contains('讨论支付对接')), true, reason: api.calls.join('\n'));
+    expect(api.calls.any((c) => c.contains('/rooms/%E6%94%AF%E4%BB%98/project') && c.contains('qcw')), true);
+  });
+
+  testWidgets('手机上管理聊天室：菜单里能改用途、移出项目、删除（大厅不能删）', (t) async {
+    final chat = FakeOps();
+    final api = await mount(t, project(), chat: chat);
+    await openTab(t, '聊天室');
+    await t.tap(find.byKey(const Key('room-menu-小程序')));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 500));
+    expect(find.text('改用途'), findsOneWidget);
+    expect(find.text('改名'), findsOneWidget);
+    await t.tap(find.text('移出项目（变成临时）'));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 500));
+    expect(api.calls.any((c) => c.startsWith('PUT') && c.contains('/project') && c.contains('null')), true, reason: api.calls.join('\n'));
+  });
+
+  testWidgets('手机上任务：待办有「交给 agent」和「标记完成」', (t) async {
+    final api = await mount(t, project());
+    await openTab(t, '任务');
+    await t.tap(find.byKey(const Key('complete-修登录超时')));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 500));
+    expect(api.posts.any((p) => p.contains('/tasks/complete') && p.contains('修登录超时')), true, reason: api.posts.join('\n'));
+    await t.tap(find.byKey(const Key('hand-off-修登录超时')));
+    await t.pump();
+    await t.pump(const Duration(milliseconds: 500));
+    expect(find.text('交给谁做'), findsOneWidget);
   });
 
   testWidgets('任务：显示 PROJECT.md 的「任务记录」，不含别的章节', (t) async {

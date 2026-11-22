@@ -21,10 +21,13 @@ class RemoteAssistPage extends StatefulWidget {
   /// 从项目里绑定的机器点进来：预填机器名，新开的对话建在这个项目里。
   final String? initialTarget;
   final String? projectId;
-  const RemoteAssistPage({super.key, this.initialTarget, this.projectId});
 
-  static void open(BuildContext context, {String? target, String? projectId}) =>
-      Navigator.of(context).push(MaterialPageRoute(builder: (_) => RemoteAssistPage(initialTarget: target, projectId: projectId)));
+  /// 指定了 AI：进来就直接连，不用再选（项目里点机器的「连接」）。
+  final SessionKind? kind;
+  const RemoteAssistPage({super.key, this.initialTarget, this.projectId, this.kind});
+
+  static void open(BuildContext context, {String? target, String? projectId, SessionKind? kind}) =>
+      Navigator.of(context).push(MaterialPageRoute(builder: (_) => RemoteAssistPage(initialTarget: target, projectId: projectId, kind: kind)));
 
   @override
   State<RemoteAssistPage> createState() => _RemoteAssistPageState();
@@ -74,6 +77,10 @@ class _RemoteAssistPageState extends State<RemoteAssistPage> {
   void initState() {
     super.initState();
     if (widget.initialTarget != null) _id.text = widget.initialTarget!;
+    if (widget.kind != null) {
+      _choice = _Choice.create(widget.kind!);
+      if (widget.initialTarget != null) WidgetsBinding.instance.addPostFrameCallback((_) => _connect());
+    }
     SharedPreferences.getInstance().then((p) {
       final last = p.getString(_lastIdKey);
       if (last != null && mounted && _id.text.isEmpty) _id.text = last;
