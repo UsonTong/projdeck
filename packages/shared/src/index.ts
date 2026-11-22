@@ -16,6 +16,8 @@ export interface Project {
   notify?: boolean;
   /** 备注：只在项目列表里醒目地显示，方便认出项目，不影响别的地方。 */
   note?: string;
+  /** 项目描述：做什么、给谁用、现状。写进项目文件夹的 PROJECT.md；新建项目时必填，旧项目没有。 */
+  description?: string;
   /** 「自定义」排序下的位置（拖动调整），越小越靠前。 */
   order?: number;
 }
@@ -184,11 +186,13 @@ export interface TranscriptPage {
 // ---- 请求体 ----
 
 /** 新建时 git 默认为 true：初始化 git 仓库（claude-hud 等工具的 git 信息依赖它）。 */
-export type CreateProjectBody = { name: string; git?: boolean } | { path: string; name?: string };
+export type CreateProjectBody = { name: string; git?: boolean; description: string } | { path: string; name?: string; description: string };
 export interface UpdateProjectBody {
   notify?: boolean;
   /** 空字符串清除备注。 */
   note?: string;
+  /** 项目描述；会同步写进 PROJECT.md。 */
+  description?: string;
   name?: string;
   archived?: boolean;
   defaultAgent?: AgentKind;

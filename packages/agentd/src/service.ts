@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, realpathSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
@@ -25,6 +25,7 @@ import { defaultArgs, type ProjectStore } from "./projects/store.ts";
 import { findClaudeTranscript, parseClaudeRecords, type ClaudeParseContext } from "./transcript/claude.ts";
 import { MediaStore, collapseById } from "./media.ts";
 import { listSlashCommands, type SlashCommand } from "./commands.ts";
+import { PROJECT_FILE, ensureProjectDocs } from "./projects/projectDoc.ts";
 import { dialogText, fingerprintOf, looksLikeMenu, parseActivity, parsePrompt, planChoice } from "./screens/prompt.ts";
 import { listCodexRollouts, matchCodexRollouts, parseCodexRecords, type CodexRollout } from "./transcript/codex.ts";
 import { findPiSession, parsePiRecords, piSessionId } from "./transcript/pi.ts";
@@ -436,7 +437,33 @@ export class ProjdeckService {
     return this.store.getProject(id).path;
   }
 
-  createProject(name: string, git = true): Project {
+  /** 项目描述：新建 / 导入时必填，几句话说明做什么、给谁用、现状。 */
+  private cleanDescription(raw: unknown): string {
+    const d = String(raw ?? "").trim();
+    if (d.length < 2) throw httpError(400, "请填写项目描述：几句话说明这个项目做什么、给谁用、现在做到哪了");
+    return d.slice(0, 2000);
+  }
+
+  /** 在项目文件夹里准备 PROJECT.md 和给 agent 的规矩（CLAUDE.md、AGENTS.md）。写失败不影响项目本身。 */
+  private writeProjectDocs(project: Project): void {
+    try {
+      ensureProjectDocs(project.path, { name: project.note || project.name, description: project.description ?? "" });
+    } catch (err) {
+      console.warn(`写 ${project.path} 的 PROJECT.md 失败：${(err as Error).message}`);
+    }
+  }
+
+  readProjectDoc(id: string): { exists: boolean; content: string } {
+    const file = join(this.store.getProject(id).path, PROJECT_FILE);
+    try {
+      return { exists: true, content: readFileSync(file, "utf8") };
+    } catch {
+      return { exists: false, content: "" };
+    }
+  }
+
+  createProject(name: string, git = true, description?: string): Project {
+    const desc = this.cleanDescription(description);
     if (!/^[\w.\-\p{L}\p{N} ]+$/u.test(name) || name.startsWith(".")) throw httpError(400, "项目名只能包含字母、数字、中文、空格和 - _ .");
     const path = join(expandHome(this.config.projectsRoot), name);
     try {
@@ -454,10 +481,15 @@ export class ProjdeckService {
         // 忽略
       }
     }
-    return this.store.addProject(name, path);
+    const project = this.store.addProject(name, path);
+    project.description = desc;
+    this.store.saveProjects();
+    this.writeProjectDocs(project);
+    return project;
   }
 
-  importProject(rawPath: string, name?: string): Project {
+  importProject(rawPath: string, name?: string, description?: string): Project {
+    const desc = this.cleanDescription(description);
     const expanded = expandHome(rawPath.trim());
     if (!isAbsolute(expanded)) throw httpError(400, "请输入绝对路径或 ~/ 开头的路径");
     let path: string;
@@ -468,11 +500,20 @@ export class ProjdeckService {
       throw httpError(400, `文件夹不存在：${expanded}`);
     }
     if (path === homedir() || path === "/") throw httpError(400, "不能把整个主目录登记为项目");
-    return this.store.addProject(name?.trim() || basename(path), path);
+    const project = this.store.addProject(name?.trim() || basename(path), path);
+    project.description = desc;
+    this.store.saveProjects();
+    this.writeProjectDocs(project);
+    return project;
   }
 
-  updateProject(id: string, patch: { name?: string; archived?: boolean; defaultAgent?: AgentKind; notify?: boolean; note?: string }): Project {
+  updateProject(id: string, patch: { name?: string; archived?: boolean; defaultAgent?: AgentKind; notify?: boolean; note?: string; description?: string }): Project {
     const p = this.store.getProject(id);
+    if (patch.description !== undefined) {
+      p.description = this.cleanDescription(patch.description);
+      this.store.saveProjects();
+      this.writeProjectDocs(p);
+    }
     if (patch.note !== undefined) {
       const note = String(patch.note).trim().slice(0, 100);
       if (note) p.note = note;

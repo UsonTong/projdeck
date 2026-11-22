@@ -343,7 +343,7 @@ export async function buildServer(config: Config, service: ProjdeckService, herd
 
   app.post<{ Body: CreateProjectBody }>("/api/projects", async (req) => {
     const body = req.body;
-    const project = "path" in body ? service.importProject(body.path, body.name) : service.createProject(body.name, body.git ?? true);
+    const project = "path" in body ? service.importProject(body.path, body.name, body.description) : service.createProject(body.name, body.git ?? true, body.description);
     live.scheduleOverview();
     return project;
   });
@@ -523,6 +523,9 @@ export async function buildServer(config: Config, service: ProjdeckService, herd
     live.scheduleOverview();
     return project;
   });
+
+  // 项目文件夹里的 PROJECT.md（简介、服务器、聊天室、任务记录）
+  app.get<{ Params: { id: string } }>("/api/projects/:id/doc", async (req) => service.readProjectDoc(req.params.id));
 
   app.delete<{ Params: { id: string } }>("/api/projects/:id", async (req) => {
     service.removeProject(req.params.id);

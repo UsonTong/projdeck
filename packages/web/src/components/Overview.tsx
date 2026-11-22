@@ -649,9 +649,9 @@ function SessionRow({
     await api.archive(s.paneId).catch(fail);
   };
 
-  const importFolder = async () => {
-    await api.createProject({ path: s.cwd }).then(() => toast.success(`已导入 ${shortPath(s.cwd)}`), fail);
-  };
+  // 导入要写项目描述：打开「添加项目」对话框，路径已经填好
+  const [importing, setImporting] = useState(false);
+  const importFolder = async () => setImporting(true);
 
   const close = async () => {
     const ok = await confirmDialog({
@@ -789,6 +789,7 @@ function SessionRow({
           </ContextMenuItem>
         )}
       </ContextMenuContent>
+      <AddProjectDialog open={importing} onOpenChange={setImporting} importPath={s.cwd} />
       <MoveToProjectDialog session={s} currentProjectId={projectId} open={moving} onOpenChange={setMoving} />
     </ContextMenu>
   );

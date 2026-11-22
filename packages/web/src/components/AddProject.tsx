@@ -14,19 +14,29 @@ import {
 } from "@/components/ui/dialog";
 import { Field, FieldDescription, FieldError, FieldGroup, FieldLabel } from "@/components/ui/field";
 import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
 import { Spinner } from "@/components/ui/spinner";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { api } from "../api.ts";
 
-export function AddProjectDialog({ open, onOpenChange }: { open: boolean; onOpenChange: (open: boolean) => void }) {
+export function AddProjectDialog({ open, onOpenChange, importPath }: { open: boolean; onOpenChange: (open: boolean) => void; importPath?: string }) {
   const [tab, setTab] = useState<"new" | "import">("new");
   const [name, setName] = useState("");
   const [path, setPath] = useState("");
   const [git, setGit] = useState(true);
+  const [description, setDescription] = useState("");
   const [suggestions, setSuggestions] = useState<ProjectSuggestion[]>([]);
   const [listing, setListing] = useState<FolderListing | null>(null);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+
+  // 从某个会话的目录导入：直接切到「导入」并填好路径
+  useEffect(() => {
+    if (open && importPath) {
+      setTab("import");
+      setPath(importPath);
+    }
+  }, [open, importPath]);
 
   useEffect(() => {
     if (!open) return;
@@ -50,6 +60,7 @@ export function AddProjectDialog({ open, onOpenChange }: { open: boolean; onOpen
       await fn();
       setName("");
       setPath("");
+      setDescription("");
       onOpenChange(false);
     } catch (err) {
       setError((err as Error).message);
@@ -60,10 +71,10 @@ export function AddProjectDialog({ open, onOpenChange }: { open: boolean; onOpen
 
   const submit = (e: FormEvent) => {
     e.preventDefault();
-    void run(() => (tab === "new" ? api.createProject({ name: name.trim(), git }) : api.createProject({ path: path.trim() })));
+    void run(() => (tab === "new" ? api.createProject({ name: name.trim(), git, description: description.trim() }) : api.createProject({ path: path.trim(), description: description.trim() })));
   };
 
-  const canSubmit = !busy && (tab === "new" ? name.trim() !== "" : path.trim() !== "");
+  const canSubmit = !busy && description.trim().length >= 2 && (tab === "new" ? name.trim() !== "" : path.trim() !== "");
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -172,6 +183,20 @@ export function AddProjectDialog({ open, onOpenChange }: { open: boolean; onOpen
               )}
             </TabsContent>
           </Tabs>
+
+          <FieldGroup>
+            <Field>
+              <FieldLabel htmlFor="project-description">项目描述（必填）</FieldLabel>
+              <Textarea
+                id="project-description"
+                rows={3}
+                placeholder="几句话说明：这个项目做什么、给谁用、现在做到哪了"
+                value={description}
+                onChange={(e) => setDescription(e.target.value)}
+              />
+              <FieldDescription>会写进项目文件夹里的 PROJECT.md，之后在这个项目里做的任务都会在里面留下记录，agent 也会先读它。</FieldDescription>
+            </Field>
+          </FieldGroup>
 
           <DialogFooter>
             <DialogClose asChild>

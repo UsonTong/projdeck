@@ -1,10 +1,12 @@
 import type { AgentKind, ProjectView } from "@projdeck/shared";
 import { ArchiveIcon, Trash2Icon } from "lucide-react";
+import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Field, FieldDescription, FieldGroup, FieldLabel } from "@/components/ui/field";
+import { Textarea } from "@/components/ui/textarea";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { api } from "../api.ts";
 import { AgentIcon } from "./AgentIcon.tsx";
@@ -15,6 +17,24 @@ const fail = (err: unknown) => toast.error((err as Error).message);
 /** 项目设置：用对话框代替下拉菜单。 */
 export function ProjectSettingsDialog(props: { project: ProjectView; open: boolean; onOpenChange: (open: boolean) => void }) {
   const { project } = props;
+  // 项目描述：新建时必填；旧项目没有，先拿备注和文件夹名拟一份草稿，确认后写进 PROJECT.md
+  const draft = project.description ?? [project.note, project.name].filter(Boolean).join("：");
+  const [description, setDescription] = useState(draft);
+  const [saving, setSaving] = useState(false);
+  useEffect(() => {
+    if (props.open) setDescription(project.description ?? [project.note, project.name].filter(Boolean).join("："));
+  }, [props.open, project.description, project.note, project.name]);
+  const saveDescription = async () => {
+    setSaving(true);
+    try {
+      await api.updateProject(project.id, { description: description.trim() });
+      toast.success("已保存，并更新了项目文件夹里的 PROJECT.md");
+    } catch (err) {
+      fail(err);
+    } finally {
+      setSaving(false);
+    }
+  };
 
   const archive = async () => {
     const ok = await confirmDialog({
@@ -45,6 +65,16 @@ export function ProjectSettingsDialog(props: { project: ProjectView; open: boole
           <DialogDescription className="font-mono text-xs break-all">{project.path}</DialogDescription>
         </DialogHeader>
         <FieldGroup>
+          <Field>
+            <FieldLabel htmlFor="project-desc-edit">项目描述{!project.description && "（还没有，下面是按备注拟的草稿，确认后保存）"}</FieldLabel>
+            <Textarea id="project-desc-edit" rows={3} value={description} onChange={(e) => setDescription(e.target.value)} placeholder="几句话说明：这个项目做什么、给谁用、现在做到哪了" />
+            <div className="flex items-center justify-between gap-2">
+              <FieldDescription>保存后会在项目文件夹里生成或更新 PROJECT.md，并给 CLAUDE.md、AGENTS.md 加上「先读 PROJECT.md、做完留痕」的约定。</FieldDescription>
+              <Button size="sm" disabled={saving || description.trim().length < 2 || description.trim() === (project.description ?? "")} onClick={() => void saveDescription()}>
+                保存
+              </Button>
+            </div>
+          </Field>
           <Field>
             <FieldLabel>默认 agent</FieldLabel>
             <ToggleGroup
