@@ -559,7 +559,8 @@ export function ChatRoomPage() {
         await api.attachChatSession(pickedPane, adding.name.trim());
         toast.success("正在加入，几秒后出现在上面的在线列表里");
       } else {
-        await api.createChatAgent(adding.base, adding.name.trim());
+        // 聊天室属于某个项目时，新 agent 的对话也建在这个项目里（项目页的「对话」里能看到）
+        await api.createChatAgent(adding.base, adding.name.trim(), roomProject?.id);
         toast.success("正在启动，几秒后出现在上面的在线列表里");
       }
       setAdding(null);

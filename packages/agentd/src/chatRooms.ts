@@ -79,3 +79,30 @@ export class ChatRoomProjects {
     this.save();
   }
 }
+
+/**
+ * 从聊天室「新建 AI」时，新 agent 要落在这个聊天室所属的项目里：
+ * - PROJDECK_PROJECT：项目 id，DeepSeek / Agy 这类经 projdeck 转发的 agent 用它在项目里新开会话（wrapper_projdeck.py）；
+ * - AGENTCHATTR_CWD：项目目录，Claude / Codex 在 herdr 里的面板用它当启动目录，会话按目录归到这个项目（wrapper.py）。
+ * 聊天室不属于任何项目（或是「拉已有会话」）时不设，行为和以前一样。
+ */
+export function chatAgentEnv(base: NodeJS.ProcessEnv, project: { id: string; path: string } | null): NodeJS.ProcessEnv {
+  const env = { ...base };
+  delete env.PROJDECK_PROJECT;
+  delete env.AGENTCHATTR_CWD;
+  if (project) {
+    env.PROJDECK_PROJECT = project.id;
+    env.AGENTCHATTR_CWD = project.path;
+  }
+  return env;
+}
+
+/**
+ * 聊天室 agent 的启动命令。agentd 是 systemd 用户服务，直接 spawn 出来的子进程和 agentd 在同一个 cgroup 里，
+ * agentd 一重启（更新、部署）就把聊天室里的所有 agent 一起杀掉。用 systemd-run --scope 把它们放进自己的 scope，
+ * agentd 重启不受影响。没有 systemd-run（或不在 systemd 下）就退回直接启动。
+ */
+export function chatAgentCommand(script: string, args: string[], systemdRun: string | null): { command: string; args: string[] } {
+  if (!systemdRun) return { command: script, args };
+  return { command: systemdRun, args: ["--user", "--scope", "--quiet", "--description=projdeck 聊天室 agent", script, ...args] };
+}

@@ -49,7 +49,7 @@ import { RemoteAssist } from "./remoteAssist.ts";
 import { CcSwitch } from "./ccswitch.ts";
 import { NotifyStream } from "./notifyStream.ts";
 import { ChatRoomRelay } from "./chatroom.ts";
-import { ChatRoomProjects } from "./chatRooms.ts";
+import { ChatRoomProjects, chatAgentCommand, chatAgentEnv } from "./chatRooms.ts";
 import { CcSwitchBridge, type CcSwitchEvent } from "./ccswitchBridge.ts";
 import { readUsage } from "./ccswitchUsage.ts";
 import { registerHarnessWeb } from "./harness/webProxy.ts";
@@ -63,6 +63,11 @@ function originHost(origin: string): string | null {
   } catch {
     return null;
   }
+}
+
+/** systemd-run 的路径；没有就是 null（见 chatAgentCommand）。 */
+function systemdRunPath(): string | null {
+  return ["/usr/bin/systemd-run", "/bin/systemd-run"].find((p) => existsSync(p)) ?? null;
 }
 
 const webDist = join(dirname(fileURLToPath(import.meta.url)), "..", "..", "web", "dist");
@@ -485,7 +490,7 @@ export async function buildServer(config: Config, service: ProjdeckService, herd
   // 在聊天室里新建一个 agent 实例（claude / codex / agy / deepseek），可以顺便起个名字。
   // 实际启动交给 agentchattr 的 start_agent.sh：它在 herdr 里开面板、注册、再改名。
   // base 为 session 时是「把已经存在的会话拉进聊天室」：带上那个会话的 id（pane），聊天室的消息转发给它。
-  app.post<{ Body: { base?: string; name?: string; pane?: string } }>("/api/chat/agents", async (req, reply) => {
+  app.post<{ Body: { base?: string; name?: string; pane?: string; project?: string } }>("/api/chat/agents", async (req, reply) => {
     const base = String(req.body?.base ?? "");
     if (!CHAT_AGENT_BASES.has(base)) throw httpError(400, `不支持的 agent 类型：${base}`);
     const name = String(req.body?.name ?? "").trim().slice(0, 20);
@@ -497,7 +502,17 @@ export async function buildServer(config: Config, service: ProjdeckService, herd
       args.push(pane);
     }
     if (!existsSync(config.chatroomAgentsScript)) throw httpError(409, "找不到聊天室的启动脚本 start_agent.sh");
-    const child = spawn(config.chatroomAgentsScript, args, { detached: true, stdio: "ignore", cwd: dirname(config.chatroomAgentsScript) });
+    // 从属于某个项目的聊天室里新建：让新 agent 的会话落在这个项目里（拉已有会话不需要）
+    const projectId = base === "session" ? "" : String(req.body?.project ?? "");
+    if (projectId) service.assertProjectExists(projectId);
+    const project = projectId ? service.getProjectForDoc(projectId) : null;
+    const launch = chatAgentCommand(config.chatroomAgentsScript, args, systemdRunPath());
+    const child = spawn(launch.command, launch.args, {
+      detached: true,
+      stdio: "ignore",
+      cwd: dirname(config.chatroomAgentsScript),
+      env: chatAgentEnv(process.env, project ? { id: project.id, path: project.path } : null),
+    });
     child.unref();
     return reply.status(202).send({ ok: true });
   });

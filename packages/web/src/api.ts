@@ -118,7 +118,7 @@ export const api = {
   androidApp: () => request<{ version: string; size: number; builtAt: string } | null>("GET", "/api/app"),
   notifyTest: () => request<void>("POST", "/api/notify/test").then(() => undefined),
   /** 在聊天室里新建一个 agent 实例，name 为空就保留 claude-2 这样的默认名。 */
-  createChatAgent: (base: "claude" | "codex" | "agy" | "deepseek", name: string) => request<void>("POST", "/api/chat/agents", { base, name }),
+  createChatAgent: (base: "claude" | "codex" | "agy" | "deepseek", name: string, project?: string) => request<void>("POST", "/api/chat/agents", { base, name, ...(project ? { project } : {}) }),
   /** 任务：写在项目 PROJECT.md 的「任务记录」里。 */
   addTask: (projectId: string, title: string, note?: string) => request<{ ok: true }>("POST", `/api/projects/${encodeURIComponent(projectId)}/tasks`, { title, note }),
   completeTask: (projectId: string, title: string, summary?: string) =>

@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { test } from "node:test";
-import { ChatRoomProjects } from "./chatRooms.ts";
+import { ChatRoomProjects, chatAgentCommand, chatAgentEnv } from "./chatRooms.ts";
 
 const fresh = () => join(mkdtempSync(join(tmpdir(), "rooms-")), "r.json");
 
@@ -48,4 +48,17 @@ test("用途最长 200 字，清空等于删除", () => {
   assert.equal(a.all().purposes.x!.length, 200);
   a.setPurpose("x", "  ");
   assert.deepEqual(a.all().purposes, {});
+});
+
+test("新建 AI 落在聊天室所属项目：设项目 id 和目录；没有项目就清掉，不继承外面的值", () => {
+  assert.deepEqual(chatAgentEnv({ A: "1" }, { id: "yuancheng", path: "/p/yuancheng" }), { A: "1", PROJDECK_PROJECT: "yuancheng", AGENTCHATTR_CWD: "/p/yuancheng" });
+  assert.deepEqual(chatAgentEnv({ A: "1", PROJDECK_PROJECT: "旧的", AGENTCHATTR_CWD: "/旧" }, null), { A: "1" });
+});
+
+test("聊天室 agent 的启动命令：有 systemd-run 就放进自己的 scope（agentd 重启不会杀掉它们），没有就直接启动", () => {
+  assert.deepEqual(chatAgentCommand("/x/start_agent.sh", ["claude", "审查"], null), { command: "/x/start_agent.sh", args: ["claude", "审查"] });
+  const c = chatAgentCommand("/x/start_agent.sh", ["claude", "审查"], "/usr/bin/systemd-run");
+  assert.equal(c.command, "/usr/bin/systemd-run");
+  assert.deepEqual(c.args.slice(0, 3), ["--user", "--scope", "--quiet"]);
+  assert.deepEqual(c.args.slice(-3), ["/x/start_agent.sh", "claude", "审查"]);
 });
