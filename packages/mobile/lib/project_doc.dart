@@ -28,3 +28,81 @@ int countOpenTasks(String md) {
 
 /// 「远程协助 · 机器名」是远程对话，其余是普通对话（和网页端 sessionCategory.ts 一致）。
 bool isRemoteSession(Session s) => RegExp(r'^远程协助(\s|·|$)').hasMatch(s.title.trim());
+
+// ---- 把 PROJECT.md 里的任务、服务器整理成可以画成卡片、进度条的结构 ----
+
+class TaskItem {
+  final String text;
+  final bool done;
+  final String? date;
+  const TaskItem(this.text, {this.done = false, this.date});
+}
+
+final _doneEntry = RegExp(r'^(\d{4}-\d{2}-\d{2}(?:[～~-]\d{1,2}(?:-\d{1,2})?)?)\s*[：:]\s*(.*)$');
+
+/// 去掉行内的 ** 和 ` 标记，卡片里显示纯文字。
+String plain(String s) => s.replaceAll('**', '').replaceAll('`', '').trim();
+
+/// 任务记录里的待办（`- [ ]`，勾了的算完成）和已完成条目。「说明：」这种备注行不算。
+({List<TaskItem> todo, List<TaskItem> done}) parseTasks(String md) {
+  final todo = <TaskItem>[];
+  final done = <TaskItem>[];
+  for (final line in (extractSection(md, '### 待办') ?? '').split('\n')) {
+    final m = RegExp(r'^\s*[-*]\s+\[( |x|X)\]\s+(.*\S)\s*$').firstMatch(line);
+    if (m == null) continue;
+    final checked = m.group(1) != ' ';
+    (checked ? done : todo).add(TaskItem(m.group(2)!, done: checked));
+  }
+  for (final line in (extractSection(md, '### 已完成') ?? '').split('\n')) {
+    final m = RegExp(r'^\s*[-*]\s+(.*\S)\s*$').firstMatch(line);
+    if (m == null) continue;
+    final body = m.group(1)!;
+    if (RegExp(r'^说明[：:]').hasMatch(body) || body.startsWith('（暂无）')) continue;
+    final d = _doneEntry.firstMatch(body);
+    done.add(TaskItem(d != null ? d.group(2)! : body, done: true, date: d?.group(1)));
+  }
+  return (todo: todo, done: done);
+}
+
+/// 完成进度：已完成 / 全部；没有任务时返回 null。
+({int done, int total, int percent})? taskProgress(({List<TaskItem> todo, List<TaskItem> done}) t) {
+  final total = t.todo.length + t.done.length;
+  if (total == 0) return null;
+  return (done: t.done.length, total: total, percent: (t.done.length / total * 100).round());
+}
+
+enum ServerIconKind { repo, dev, deploy, server, test, other }
+
+class ServerItem {
+  final String label;
+  final String text;
+  final ServerIconKind icon;
+  const ServerItem(this.label, this.text, this.icon);
+}
+
+/// 「其他服务器（手写）」下面的每一条：标题（冒号前）、内容、配什么图标。
+List<ServerItem> parseServerItems(String md) {
+  final section = extractSection(md, '### 其他服务器（手写，projdeck 不会改）') ?? '';
+  final items = <ServerItem>[];
+  for (final line in section.split('\n')) {
+    final m = RegExp(r'^\s*[-*]\s+(.*\S)\s*$').firstMatch(line);
+    if (m == null) continue;
+    final body = m.group(1)!;
+    final cut = RegExp(r'[：:]').firstMatch(body);
+    final label = plain(cut != null ? body.substring(0, cut.start) : body.substring(0, body.length.clamp(0, 12)));
+    final text = plain(cut != null ? body.substring(cut.end) : body);
+    final icon = RegExp(r'仓库|git|代码', caseSensitive: false).hasMatch(label)
+        ? ServerIconKind.repo
+        : RegExp(r'本机|开发|dev', caseSensitive: false).hasMatch(label)
+        ? ServerIconKind.dev
+        : RegExp(r'部署|发布|上线').hasMatch(label)
+        ? ServerIconKind.deploy
+        : RegExp(r'测试|演练').hasMatch(label)
+        ? ServerIconKind.test
+        : RegExp(r'服务器|主机|ssh', caseSensitive: false).hasMatch(label)
+        ? ServerIconKind.server
+        : ServerIconKind.other;
+    items.add(ServerItem(label, text, icon));
+  }
+  return items;
+}

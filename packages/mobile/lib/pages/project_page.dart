@@ -126,7 +126,17 @@ class _ProjectPageState extends State<ProjectPage> with SingleTickerProviderStat
       body: TabBarView(
         controller: _tabs,
         children: [
-          _OverviewTab(project: project, doc: _doc, exists: _docExists),
+          _OverviewTab(
+            project: project,
+            doc: _doc,
+            exists: _docExists,
+            chats: chats.length,
+            working: sessions.where((s) => s.status == SessionStatus.working).length,
+            blocked: sessions.where((s) => s.status == SessionStatus.blocked).length,
+            rooms: rooms,
+            purposes: _roomPurpose,
+            onTab: (i) => _tabs.animateTo(i),
+          ),
           _ChatsTab(project: project, sessions: chats),
           _RemoteTab(project: project, sessions: remotes, online: _online),
           _RoomsTab(rooms: rooms, purposes: _roomPurpose),
@@ -144,42 +154,331 @@ MarkdownStyleSheet _mdStyle(BuildContext context, Palette p) => MarkdownStyleShe
   blockquoteDecoration: BoxDecoration(border: Border(left: BorderSide(color: p.border, width: 3))),
 );
 
-class _OverviewTab extends StatelessWidget {
-  final Project project;
-  final String? doc;
-  final bool exists;
-  const _OverviewTab({required this.project, required this.doc, required this.exists});
+/// 一块带图标标题的卡片。
+class _InfoCard extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final Widget child;
+  final VoidCallback? onMore;
+  final String moreText;
+  const _InfoCard({required this.icon, required this.title, required this.child, this.onMore, this.moreText = '全部'});
 
   @override
   Widget build(BuildContext context) {
     final p = Palette.of(context);
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(color: p.card, borderRadius: BorderRadius.circular(14), border: Border.all(color: p.border)),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Container(
+                width: 24,
+                height: 24,
+                decoration: BoxDecoration(color: p.muted, borderRadius: BorderRadius.circular(6)),
+                child: Icon(icon, size: 14, color: p.mutedFg),
+              ),
+              const SizedBox(width: 8),
+              Expanded(child: Text(title, style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600))),
+              if (onMore != null)
+                GestureDetector(onTap: onMore, child: Text('$moreText →', style: TextStyle(fontSize: 12, color: p.mutedFg))),
+            ],
+          ),
+          const SizedBox(height: 10),
+          child,
+        ],
+      ),
+    );
+  }
+}
+
+class _ProgressBar extends StatelessWidget {
+  final int percent;
+  const _ProgressBar(this.percent);
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(6),
+      child: LinearProgressIndicator(key: const Key('task-progress'), value: percent / 100, minHeight: 8, backgroundColor: p.muted, color: p.done),
+    );
+  }
+}
+
+class _TaskRow extends StatelessWidget {
+  final TaskItem t;
+  const _TaskRow(this.t);
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(padding: const EdgeInsets.only(top: 2), child: Icon(t.done ? Icons.check_circle_rounded : Icons.radio_button_unchecked_rounded, size: 17, color: t.done ? p.done : p.mutedFg)),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                if (t.date != null)
+                  Container(
+                    margin: const EdgeInsets.only(bottom: 2),
+                    padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+                    decoration: BoxDecoration(color: p.muted, borderRadius: BorderRadius.circular(4)),
+                    child: Text(t.date!, style: TextStyle(fontSize: 11, color: p.mutedFg)),
+                  ),
+                Text(plain(t.text), maxLines: 3, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13.5, height: 1.4)),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+IconData _serverIcon(ServerIconKind k) => switch (k) {
+  ServerIconKind.repo => Icons.account_tree_outlined,
+  ServerIconKind.dev => Icons.laptop_mac_rounded,
+  ServerIconKind.deploy => Icons.rocket_launch_outlined,
+  ServerIconKind.server => Icons.dns_outlined,
+  ServerIconKind.test => Icons.science_outlined,
+  ServerIconKind.other => Icons.adjust_rounded,
+};
+
+class _StatChip extends StatelessWidget {
+  final IconData icon;
+  final int n;
+  final String label;
+  final Color? color;
+  const _StatChip(this.icon, this.n, this.label, {this.color});
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    final c = color ?? p.mutedFg;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+      decoration: BoxDecoration(borderRadius: BorderRadius.circular(20), border: Border.all(color: color?.withValues(alpha: 0.5) ?? p.border)),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 14, color: c),
+          const SizedBox(width: 5),
+          Text('$n', style: TextStyle(fontSize: 12, fontWeight: FontWeight.w600, color: color ?? p.fg)),
+          const SizedBox(width: 3),
+          Text(label, style: TextStyle(fontSize: 12, color: c)),
+        ],
+      ),
+    );
+  }
+}
+
+class _OverviewTab extends StatefulWidget {
+  final Project project;
+  final String? doc;
+  final bool exists;
+  final int chats;
+  final int working;
+  final int blocked;
+  final List<String> rooms;
+  final Map<String, String> purposes;
+  final void Function(int tabIndex) onTab;
+  const _OverviewTab({
+    required this.project,
+    required this.doc,
+    required this.exists,
+    required this.chats,
+    required this.working,
+    required this.blocked,
+    required this.rooms,
+    required this.purposes,
+    required this.onTab,
+  });
+
+  @override
+  State<_OverviewTab> createState() => _OverviewTabState();
+}
+
+class _OverviewTabState extends State<_OverviewTab> {
+  bool _expanded = false;
+  bool _showDoc = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final p = Palette.of(context);
+    final project = widget.project;
+    final tasks = widget.doc == null ? (todo: <TaskItem>[], done: <TaskItem>[]) : parseTasks(widget.doc!);
+    final progress = taskProgress(tasks);
+    final servers = widget.doc == null ? <ServerItem>[] : parseServerItems(widget.doc!);
+    final recent = tasks.done.reversed.take(4).toList();
     return ListView(
       padding: const EdgeInsets.all(12),
       children: [
         if (project.description == null)
           Container(
             key: const Key('no-description'),
+            margin: const EdgeInsets.only(bottom: 10),
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(color: Colors.amber.withValues(alpha: 0.08), borderRadius: BorderRadius.circular(10), border: Border.all(color: Colors.amber.withValues(alpha: 0.4))),
-            child: Text('这个项目还没有描述。请在电脑上的 projdeck 网页里打开这个项目，点「设置」补上描述（几句话说明做什么、给谁用、现在做到哪了），之后会在项目文件夹里生成 PROJECT.md。', style: TextStyle(fontSize: 13, color: p.mutedFg, height: 1.5)),
+            child: Text('这个项目还没有描述。请在电脑上的 projdeck 网页里打开这个项目，点「让 Claude 补全」（或自己写几句），之后会在项目文件夹里生成 PROJECT.md。', style: TextStyle(fontSize: 13, color: p.mutedFg, height: 1.5)),
           )
         else
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(color: p.secondary.withValues(alpha: 0.4), borderRadius: BorderRadius.circular(10)),
-            child: SelectableText(project.description!, style: const TextStyle(fontSize: 14, height: 1.55)),
+          _InfoCard(
+            icon: Icons.description_outlined,
+            title: '项目概况',
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(project.description!, maxLines: _expanded ? null : 3, overflow: _expanded ? TextOverflow.visible : TextOverflow.ellipsis, style: const TextStyle(fontSize: 14, height: 1.55)),
+                if (project.description!.length > 90)
+                  GestureDetector(onTap: () => setState(() => _expanded = !_expanded), child: Padding(padding: const EdgeInsets.only(top: 4), child: Text(_expanded ? '收起' : '展开全文', style: TextStyle(fontSize: 12, color: p.mutedFg)))),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 6,
+                  runSpacing: 6,
+                  children: [
+                    _StatChip(Icons.chat_bubble_outline_rounded, widget.chats, '对话'),
+                    _StatChip(Icons.desktop_windows_outlined, project.machines.length, '机器'),
+                    _StatChip(Icons.forum_outlined, widget.rooms.length, '聊天室'),
+                    if (widget.working > 0) _StatChip(Icons.autorenew_rounded, widget.working, '工作中', color: p.working),
+                    if (widget.blocked > 0) _StatChip(Icons.warning_amber_rounded, widget.blocked, '需处理', color: p.blocked),
+                  ],
+                ),
+              ],
+            ),
           ),
-        const SizedBox(height: 12),
-        if (doc == null)
+        if (widget.doc == null)
           const Center(child: Padding(padding: EdgeInsets.all(24), child: CircularProgressIndicator(strokeWidth: 2)))
-        else if (exists)
-          Container(
-            padding: const EdgeInsets.all(12),
-            decoration: BoxDecoration(borderRadius: BorderRadius.circular(10), border: Border.all(color: p.border)),
-            child: MarkdownBody(data: stripMarkers(doc!), selectable: true, styleSheet: _mdStyle(context, p)),
-          )
-        else if (project.description != null)
-          Text('项目文件夹里还没有 PROJECT.md。', style: TextStyle(fontSize: 13, color: p.mutedFg)),
+        else ...[
+          _InfoCard(
+            icon: Icons.checklist_rounded,
+            title: '任务进度',
+            onMore: () => widget.onTab(4),
+            child: progress == null
+                ? Text('还没有任务记录。agent 做完事会在 PROJECT.md 里写，这里就出现进度。', style: TextStyle(fontSize: 13, color: p.mutedFg))
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Row(
+                        crossAxisAlignment: CrossAxisAlignment.baseline,
+                        textBaseline: TextBaseline.alphabetic,
+                        children: [
+                          Text('${progress.percent}%', style: const TextStyle(fontSize: 26, fontWeight: FontWeight.w700)),
+                          const SizedBox(width: 8),
+                          Text('已完成 ${progress.done} / 共 ${progress.total}', style: TextStyle(fontSize: 12, color: p.mutedFg)),
+                        ],
+                      ),
+                      const SizedBox(height: 8),
+                      _ProgressBar(progress.percent),
+                      const SizedBox(height: 12),
+                      if (tasks.todo.isEmpty) Text('待办都做完了', style: TextStyle(fontSize: 13, color: p.done)),
+                      for (final t in tasks.todo.take(3)) _TaskRow(t),
+                      if (tasks.todo.length > 3) Text('还有 ${tasks.todo.length - 3} 项待办', style: TextStyle(fontSize: 12, color: p.mutedFg)),
+                    ],
+                  ),
+          ),
+          _InfoCard(
+            icon: Icons.check_circle_outline_rounded,
+            title: '最近完成',
+            child: recent.isEmpty ? Text('还没有完成的记录。', style: TextStyle(fontSize: 13, color: p.mutedFg)) : Column(children: [for (final t in recent) _TaskRow(t)]),
+          ),
+          _InfoCard(
+            icon: Icons.dns_outlined,
+            title: '服务器与连接',
+            onMore: () => widget.onTab(2),
+            moreText: '机器',
+            child: project.machines.isEmpty && servers.isEmpty
+                ? Text('还没有登记。绑定客户机器，或在 PROJECT.md 里手写。', style: TextStyle(fontSize: 13, color: p.mutedFg))
+                : Column(
+                    children: [
+                      for (final m in project.machines)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: Row(children: [Icon(Icons.desktop_windows_outlined, size: 17, color: p.mutedFg), const SizedBox(width: 8), Expanded(child: Text(m.name, overflow: TextOverflow.ellipsis)), Text([m.os, m.rustdeskId].whereType<String>().join(' · '), style: TextStyle(fontSize: 11, color: p.mutedFg))]),
+                        ),
+                      for (final s in servers)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Padding(padding: const EdgeInsets.only(top: 2), child: Icon(_serverIcon(s.icon), size: 17, color: p.mutedFg)),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(s.label, style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600)),
+                                    Text(s.text, maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: p.mutedFg, height: 1.35)),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                    ],
+                  ),
+          ),
+          _InfoCard(
+            icon: Icons.forum_outlined,
+            title: '聊天室',
+            onMore: () => widget.onTab(3),
+            moreText: '管理',
+            child: widget.rooms.isEmpty
+                ? Text('这个项目还没有聊天室。', style: TextStyle(fontSize: 13, color: p.mutedFg))
+                : Column(
+                    children: [
+                      for (final r in widget.rooms)
+                        Padding(
+                          padding: const EdgeInsets.only(bottom: 8),
+                          child: Row(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Padding(padding: const EdgeInsets.only(top: 2), child: Icon(Icons.forum_outlined, size: 17, color: p.mutedFg)),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Text(r == 'general' ? '大厅' : '# $r', style: const TextStyle(fontSize: 13.5, fontWeight: FontWeight.w600)),
+                                    Text(widget.purposes[r] ?? '（还没写用途）', maxLines: 2, overflow: TextOverflow.ellipsis, style: TextStyle(fontSize: 12, color: p.mutedFg)),
+                                  ],
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                    ],
+                  ),
+          ),
+          if (widget.exists)
+            Container(
+              decoration: BoxDecoration(borderRadius: BorderRadius.circular(14), border: Border.all(color: p.border)),
+              child: Column(
+                children: [
+                  InkWell(
+                    key: const Key('toggle-doc'),
+                    borderRadius: BorderRadius.circular(14),
+                    onTap: () => setState(() => _showDoc = !_showDoc),
+                    child: Padding(
+                      padding: const EdgeInsets.all(14),
+                      child: Row(children: [Icon(Icons.description_outlined, size: 17, color: p.mutedFg), const SizedBox(width: 8), Expanded(child: Text('查看完整 PROJECT.md', style: TextStyle(fontSize: 13.5, color: p.mutedFg))), Icon(_showDoc ? Icons.expand_less_rounded : Icons.expand_more_rounded, color: p.mutedFg)]),
+                    ),
+                  ),
+                  if (_showDoc)
+                    Padding(padding: const EdgeInsets.fromLTRB(14, 0, 14, 14), child: MarkdownBody(data: stripMarkers(widget.doc!), selectable: true, styleSheet: _mdStyle(context, p))),
+                ],
+              ),
+            ),
+        ],
       ],
     );
   }
@@ -328,18 +627,37 @@ class _TasksTab extends StatelessWidget {
   Widget build(BuildContext context) {
     final p = Palette.of(context);
     if (doc == null) return const Center(child: CircularProgressIndicator(strokeWidth: 2));
-    final section = exists ? extractSection(doc!, '## 任务记录') : null;
-    if (section == null) {
-      return Center(child: Padding(padding: const EdgeInsets.all(28), child: Text('PROJECT.md 里还没有「任务记录」。', style: TextStyle(color: p.mutedFg, fontSize: 13))));
+    final tasks = exists ? parseTasks(doc!) : (todo: <TaskItem>[], done: <TaskItem>[]);
+    final progress = taskProgress(tasks);
+    if (progress == null) {
+      return Center(child: Padding(padding: const EdgeInsets.all(28), child: Text('还没有任务记录。让 agent 做完事后在 PROJECT.md 的「任务记录」里写。', textAlign: TextAlign.center, style: TextStyle(color: p.mutedFg, fontSize: 13, height: 1.5))));
     }
     return ListView(
       padding: const EdgeInsets.all(12),
       children: [
-        Container(
-          padding: const EdgeInsets.all(12),
-          decoration: BoxDecoration(borderRadius: BorderRadius.circular(10), border: Border.all(color: p.border)),
-          child: MarkdownBody(data: stripMarkers(section), selectable: true, styleSheet: _mdStyle(context, p)),
+        _InfoCard(
+          icon: Icons.checklist_rounded,
+          title: '进度',
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.baseline,
+                textBaseline: TextBaseline.alphabetic,
+                children: [
+                  Text('${progress.percent}%', style: const TextStyle(fontSize: 30, fontWeight: FontWeight.w700)),
+                  const SizedBox(width: 8),
+                  Text('已完成 ${progress.done} / 共 ${progress.total}', style: TextStyle(fontSize: 13, color: p.mutedFg)),
+                ],
+              ),
+              const SizedBox(height: 8),
+              _ProgressBar(progress.percent),
+            ],
+          ),
         ),
+        if (tasks.todo.isNotEmpty) _InfoCard(icon: Icons.radio_button_unchecked_rounded, title: '待办 ${tasks.todo.length}', child: Column(children: [for (final t in tasks.todo) _TaskRow(t)])),
+        if (tasks.done.isNotEmpty)
+          _InfoCard(icon: Icons.check_circle_outline_rounded, title: '已完成 ${tasks.done.length}', child: Column(children: [for (final t in tasks.done.reversed) _TaskRow(t)])),
       ],
     );
   }

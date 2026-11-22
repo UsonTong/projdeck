@@ -105,7 +105,55 @@ Future<void> openTab(WidgetTester t, String label) async {
   await t.pump(const Duration(milliseconds: 500));
 }
 
+const full = '''## 服务器与连接
+<!-- projdeck:servers -->
+（还没有绑定）
+<!-- /projdeck:servers -->
+
+### 其他服务器（手写，projdeck 不会改）
+
+- 生产服务器：（项目里没找到，待补充）。
+- 代码仓库：`https://github.com/x/y`
+- 本机开发：`pnpm dev`
+- 部署方式：`deploy.sh`
+- 测试环境演练：`rehearsal.sh`
+
+## 任务记录
+### 待办
+- [ ] 向甲方要服务器
+- [x] 已勾掉的
+- [ ] 做支付
+
+### 已完成
+- 2026-11-16：签订合同，建骨架
+- 2026-11-20～21：Role B Sprint 0–2
+- 说明：本节依据 git 提交整理
+- 没有日期的一条
+
+## 其他
+''';
+
 void main() {
+  overviewTests();
+  test('任务解析：待办、勾掉的算完成、已完成带日期、「说明」行不算', () {
+    final t = parseTasks(full);
+    expect(t.todo.map((x) => x.text), ['向甲方要服务器', '做支付']);
+    expect(t.done.map((x) => (x.date, x.text)), [(null, '已勾掉的'), ('2026-11-16', '签订合同，建骨架'), ('2026-11-20～21', 'Role B Sprint 0–2'), (null, '没有日期的一条')]);
+  });
+
+  test('进度：已完成 / 全部；没有任务是 null', () {
+    final p = taskProgress(parseTasks(full))!;
+    expect((p.done, p.total, p.percent), (4, 6, 67));
+    expect(taskProgress(parseTasks('# 空')), isNull);
+  });
+
+  test('服务器条目：标题、内容、图标', () {
+    final s = parseServerItems(full);
+    expect(s.map((x) => (x.label, x.icon)), [('生产服务器', ServerIconKind.server), ('代码仓库', ServerIconKind.repo), ('本机开发', ServerIconKind.dev), ('部署方式', ServerIconKind.deploy), ('测试环境演练', ServerIconKind.test)]);
+    expect(s[1].text, startsWith('https://github.com/x/y'));
+    expect(plain('改 `a.md` 的 **重点**'), '改 a.md 的 重点');
+  });
+
   test('PROJECT.md 解析：取一节、统计待办、去标记', () {
     expect(extractSection(md, '## 任务记录'), allOf(contains('### 待办'), contains('### 已完成'), isNot(contains('## 其他'))));
     expect(countOpenTasks(md), 2);
@@ -176,5 +224,27 @@ void main() {
     expect(find.textContaining('修登录超时'), findsOneWidget);
     expect(find.textContaining('部署了新版'), findsOneWidget);
     expect(find.textContaining('其他'), findsNothing, reason: '「其他」是 PROJECT.md 里任务记录之后的章节');
+  });
+}
+
+// 概览里的卡片
+void overviewTests() {
+  testWidgets('概览：有任务进度条（百分比），待办用图标列出，不是一整篇文字', (t) async {
+    await mount(t, project());
+    expect(find.byKey(const Key('task-progress')), findsOneWidget);
+    expect(find.text('50%'), findsOneWidget); // md 里：待办 2，勾掉 1 + 已完成 1 → 2/4
+    expect(find.text('任务进度'), findsOneWidget);
+    expect(find.text('最近完成'), findsOneWidget);
+    expect(find.byIcon(Icons.radio_button_unchecked_rounded), findsWidgets);
+  });
+
+  testWidgets('概览：完整 PROJECT.md 默认折叠，点开才显示', (t) async {
+    await mount(t, project());
+    expect(find.textContaining('## 其他'), findsNothing);
+    await t.drag(find.byType(ListView).first, const Offset(0, -2000)); // 卡片多，折叠条在最下面，先滑到底
+    await t.pump();
+    await t.tap(find.byKey(const Key('toggle-doc')));
+    await t.pump();
+    expect(find.text('其他'), findsWidgets, reason: '展开后渲染出「其他」这个标题');
   });
 }
