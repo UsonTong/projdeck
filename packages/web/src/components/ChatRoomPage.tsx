@@ -113,10 +113,12 @@ export function ChatRoomPage() {
   const [pickedPane, setPickedPane] = useState<string | null>(null);
   const [sessionQuery, setSessionQuery] = useState("");
   const { overview } = useLive();
-  const attachable = attachableSessions(overview, sessionQuery);
-  // 这个房间属于哪个项目：有的话，左上角返回到项目的「聊天室」栏
+  // 这个房间属于哪个项目：有的话，左上角返回到项目的「聊天室」栏；拉已有会话也默认只列这个项目里的
   const roomProjectId = useRoomProjects()[room];
   const roomProject = overview?.projects.find((p) => p.id === roomProjectId);
+  const [allProjects, setAllProjects] = useState(false);
+  const scoped = !!roomProject && !allProjects;
+  const attachable = attachableSessions(overview, sessionQuery, scoped ? roomProject.id : undefined);
   const pendingRoom = useRef<string | null>(null);
   const roomRef = useRef(room);
   roomRef.current = room;
@@ -457,7 +459,7 @@ export function ChatRoomPage() {
             <DialogDescription>
               {addMode === "new"
                 ? "会在电脑上启动一个新的 Claude 或 Codex 会话并把它加进聊天室。名字留空就用默认的 claude-2 这种。"
-                : "选一个已经建好的对话拉进聊天室：在聊天室里 @ 它的名字，消息就转发给那个对话，它的回复再发回聊天室。"}
+                : `${scoped ? `选一个「${roomProject.note || roomProject.name}」项目里已经建好的对话` : "选一个已经建好的对话"}拉进聊天室：在聊天室里 @ 它的名字，消息就转发给那个对话，它的回复再发回聊天室。`}
             </DialogDescription>
           </DialogHeader>
           <div className="flex flex-col gap-3 py-1">
@@ -470,16 +472,21 @@ export function ChatRoomPage() {
                   onClick={() => setAddMode(m)}
                   className={cn("rounded-md px-3 py-1 transition-colors", addMode === m ? "bg-background shadow-xs" : "text-muted-foreground hover:text-foreground")}
                 >
-                  {m === "new" ? "新建" : "已有会话"}
+                  {m === "new" ? "新建" : roomProject ? "项目里的会话" : "已有会话"}
                 </button>
               ))}
             </div>
             {addMode === "existing" && (
               <div className="flex flex-col gap-2">
-                <Input value={sessionQuery} placeholder="搜索对话名称或项目" onChange={(e) => setSessionQuery(e.target.value)} />
+                <Input value={sessionQuery} placeholder={scoped ? "搜索对话名称" : "搜索对话名称或项目"} onChange={(e) => setSessionQuery(e.target.value)} />
+                {roomProject && (
+                  <button className="self-start text-xs text-muted-foreground hover:text-foreground" onClick={() => setAllProjects((v) => !v)}>
+                    {scoped ? `只显示「${roomProject.note || roomProject.name}」项目里的对话 · 显示全部项目` : "显示全部项目的对话 · 只看这个项目"}
+                  </button>
+                )}
                 <div className="flex max-h-56 flex-col gap-0.5 overflow-y-auto rounded-lg border p-1" role="listbox" aria-label="已有会话">
                   {attachable.length === 0 ? (
-                    <p className="px-2 py-3 text-center text-xs text-muted-foreground">没有可以拉进来的对话</p>
+                    <p className="px-2 py-3 text-center text-xs text-muted-foreground">{scoped ? "这个项目里没有可以拉进来的对话" : "没有可以拉进来的对话"}</p>
                   ) : (
                     attachable.map((a) => (
                       <button
