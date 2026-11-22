@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, realpathSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, dirname, isAbsolute, join, resolve } from "node:path";
@@ -26,7 +26,7 @@ import { findClaudeTranscript, parseClaudeRecords, type ClaudeParseContext } fro
 import { MediaStore, collapseById } from "./media.ts";
 import { listSlashCommands, type SlashCommand } from "./commands.ts";
 import { herdrAgentName } from "./herdr/agentName.ts";
-import { BACKFILL_PROMPT, DESCRIPTION_PLACEHOLDER, PROJECT_FILE, ensureProjectDocs, filledDescription, renderRoomsBlock, renderServersBlock } from "./projects/projectDoc.ts";
+import { BACKFILL_PROMPT, DESCRIPTION_PLACEHOLDER, PROJECT_FILE, addTask, completeTask, ensureProjectDocs, filledDescription, hasOpenTask, introPrompt, renderRoomsBlock, renderServersBlock, taskPrompt } from "./projects/projectDoc.ts";
 import { dialogText, fingerprintOf, looksLikeMenu, parseActivity, parsePrompt, planChoice } from "./screens/prompt.ts";
 import { listCodexRollouts, matchCodexRollouts, parseCodexRecords, type CodexRollout } from "./transcript/codex.ts";
 import { findPiSession, parsePiRecords, piSessionId } from "./transcript/pi.ts";
@@ -563,7 +563,7 @@ export class ProjdeckService {
     }
   }
 
-  updateProject(id: string, patch: { name?: string; archived?: boolean; defaultAgent?: AgentKind; notify?: boolean; note?: string; description?: string; machines?: unknown }): Project {
+  updateProject(id: string, patch: { name?: string; archived?: boolean; defaultAgent?: AgentKind; notify?: boolean; note?: string; description?: string; machines?: unknown; nudge?: boolean }): Project {
     const p = this.store.getProject(id);
     if (patch.machines !== undefined) {
       if (!Array.isArray(patch.machines)) throw httpError(400, "machines 必须是数组");
@@ -593,6 +593,7 @@ export class ProjdeckService {
       else delete p.note;
     }
     if (patch.notify !== undefined) p.notify = patch.notify === true;
+    if (patch.nudge !== undefined) p.nudge = patch.nudge === true;
     if (patch.name !== undefined) p.name = patch.name.trim() || p.name;
     if (patch.archived !== undefined) p.archived = patch.archived;
     if (patch.defaultAgent !== undefined) p.defaultAgent = patch.defaultAgent;
@@ -725,7 +726,12 @@ export class ProjdeckService {
 
   async startSession(projectId: string, kind: SessionKind): Promise<{ paneId: string }> {
     const project = this.store.getProject(projectId);
-    if (kind === "harness") return this.startHarness(project);
+    if (kind === "harness") {
+      const r = await this.startHarness(project);
+      // DeepSeek 不会自动读 CLAUDE.md / AGENTS.md：项目有 PROJECT.md 时，开场就把项目约定告诉它
+      if (existsSync(join(project.path, PROJECT_FILE))) void this.prompt(r.paneId, introPrompt(project.note || project.name, project.path)).catch(() => undefined);
+      return r;
+    }
     if (kind === "agyDesktop") return this.startAgyDesktop(project);
     const paneId = await this.openPane(project);
     if (kind !== "shell") await this.launchAgent(paneId, project, kind, []);
@@ -787,6 +793,65 @@ export class ProjdeckService {
   async assertRemoteAssistSession(paneId: string): Promise<void> {
     const { session } = await this.lookup(paneId);
     if (!REMOTE_ASSIST_KINDS.includes(session.kind)) throw httpError(400, "远程协助目前只支持 Claude Code、Codex、DeepSeek 和 Antigravity 的对话");
+  }
+
+  /** 留痕提醒要看的：项目描述、开关、PROJECT.md 最后修改时间。 */
+  nudgeState(projectId: string): { description?: string; nudge?: boolean; docMtimeMs: number | null } | null {
+    let project: Project;
+    try {
+      project = this.store.getProject(projectId);
+    } catch {
+      return null;
+    }
+    let docMtimeMs: number | null = null;
+    try {
+      docMtimeMs = statSync(join(project.path, PROJECT_FILE)).mtimeMs;
+    } catch {
+      // 没有 PROJECT.md
+    }
+    return { ...(project.description ? { description: project.description } : {}), ...(project.nudge !== undefined ? { nudge: project.nudge } : {}), docMtimeMs };
+  }
+
+  /** 在项目的 PROJECT.md 里加一条待办。文件还不存在就先按描述生成（没有描述不能生成）。 */
+  addProjectTask(id: string, title: string, note?: string): void {
+    const project = this.store.getProject(id);
+    const t = String(title ?? "").trim();
+    if (t.length < 2) throw httpError(400, "请写任务标题（至少 2 个字）");
+    if (!project.description) throw httpError(409, "这个项目还没有描述。先在项目页补描述（或让 Claude 补全），再建任务");
+    const file = join(project.path, PROJECT_FILE);
+    if (!existsSync(file)) ensureProjectDocs(project.path, { name: project.note || project.name, description: project.description });
+    const doc = readFileSync(file, "utf8");
+    const next = addTask(doc, t.slice(0, 200), note ? String(note).slice(0, 500) : undefined);
+    if (next === null) throw httpError(409, "PROJECT.md 里没有「### 待办」这一节，没法加任务");
+    writeFileSync(file, next);
+  }
+
+  /** 把待办里的一条标成完成。 */
+  completeProjectTask(id: string, title: string, summary?: string): void {
+    const project = this.store.getProject(id);
+    const file = join(project.path, PROJECT_FILE);
+    if (!existsSync(file)) throw httpError(404, "项目文件夹里还没有 PROJECT.md");
+    const next = completeTask(readFileSync(file, "utf8"), String(title ?? ""), summary ? String(summary).slice(0, 300) : undefined);
+    if (next === null) throw httpError(404, "待办里没有找到这条任务");
+    writeFileSync(file, next);
+  }
+
+  /** 建一个任务并交给一个新开的 agent 去做（先写进待办，再开对话发任务）。返回新对话的 id。 */
+  async startProjectTask(id: string, title: string, kind: SessionKind, note?: string): Promise<{ paneId: string }> {
+    if (!["claude", "codex", "harness", "agy"].includes(kind)) throw httpError(400, "这个类型的对话不能接任务");
+    const file = join(this.store.getProject(id).path, PROJECT_FILE);
+    const exists = existsSync(file) && hasOpenTask(readFileSync(file, "utf8"), String(title ?? "").trim());
+    if (!exists) this.addProjectTask(id, title, note); // 已经在待办里的（从列表里点「交给」）不重复加
+    const { paneId } = await this.startSession(id, kind);
+    for (let i = 0; i < 40; i++) {
+      const { session } = await this.lookup(paneId);
+      if (session.status === "idle" || session.status === "done") break;
+      await new Promise((r) => setTimeout(r, 2000));
+    }
+    await new Promise((r) => setTimeout(r, 1500));
+    await this.rename(paneId, `任务：${String(title).trim().slice(0, 30)}`).catch(() => undefined);
+    await this.prompt(paneId, taskPrompt(String(title), note));
+    return { paneId };
   }
 
   getProjectForDoc(projectId: string): Project {

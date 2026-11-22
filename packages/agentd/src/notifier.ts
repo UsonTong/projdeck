@@ -1,4 +1,5 @@
 import type { Overview, Session } from "@projdeck/shared";
+import type { TurnInfo } from "./docNudge.ts";
 import type { HerdrClient } from "./herdr/client.ts";
 import type { NotifyStream } from "./notifyStream.ts";
 import type { PushPayload, PushService } from "./push.ts";
@@ -46,8 +47,17 @@ export class Notifier {
   /** 安卓 App 的通知连接。 */
   private readonly stream: NotifyStream | null;
   private readonly minWorkMs: number;
+  /** 一轮做完时回调（不受「关闭通知」影响）：PROJECT.md 留痕提醒用。 */
+  private readonly onTurnDone: ((t: TurnInfo) => void) | undefined;
 
-  constructor(service: ProjdeckService, herdr: HerdrClient, push: PushService, stream: NotifyStream | null = null, options: { minWorkMs?: number } = {}) {
+  constructor(
+    service: ProjdeckService,
+    herdr: HerdrClient,
+    push: PushService,
+    stream: NotifyStream | null = null,
+    options: { minWorkMs?: number; onTurnDone?: (t: TurnInfo) => void } = {},
+  ) {
+    this.onTurnDone = options.onTurnDone;
     this.service = service;
     this.herdr = herdr;
     this.push = push;
@@ -122,8 +132,11 @@ export class Notifier {
       if (before === undefined || before === s.status) continue; // 第一次看到不通知（agentd 刚启动）
       const since = this.workingSince.get(id);
       if (s.status !== "working" && s.status !== "blocked") this.workingSince.delete(id);
+      const workedMs = since === undefined ? 0 : now - since;
+      const done = before === "working" && this.finished(s, overview, workedMs);
+      if (done) this.onTurnDone?.({ paneId: s.paneId, kind: s.kind, title: s.title, projectId: project, startedAt: since ?? now, workedMs });
       if (project && muted.has(project)) continue;
-      if (before === "working" && this.finished(s, overview, since === undefined ? 0 : now - since)) void this.notifyDone(s, projectName);
+      if (done) void this.notifyDone(s, projectName);
       if (s.status === "blocked") this.scheduleBlocked(s, projectName);
     }
     for (const id of this.prev.keys()) {

@@ -140,7 +140,7 @@ class _ProjectPageState extends State<ProjectPage> with SingleTickerProviderStat
           _ChatsTab(project: project, sessions: chats),
           _RemoteTab(project: project, sessions: remotes, online: _online),
           _RoomsTab(rooms: rooms, purposes: _roomPurpose),
-          _TasksTab(doc: _doc, exists: _docExists),
+          _TasksTab(project: project, doc: _doc, exists: _docExists, onChanged: _load),
         ],
       ),
     );
@@ -619,9 +619,65 @@ class _RoomsTab extends StatelessWidget {
 }
 
 class _TasksTab extends StatelessWidget {
+  final Project project;
   final String? doc;
   final bool exists;
-  const _TasksTab({required this.doc, required this.exists});
+  final VoidCallback onChanged;
+  const _TasksTab({required this.project, required this.doc, required this.exists, required this.onChanged});
+
+  Future<void> _newTask(BuildContext context) async {
+    final app = AppScope.read(context);
+    final title = TextEditingController();
+    final note = TextEditingController();
+    SessionKind? agent; // null = 只记到待办
+    final go = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setS) => AlertDialog(
+          title: const Text('新建任务'),
+          content: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                TextField(key: const Key('task-title'), controller: title, autofocus: true, decoration: const InputDecoration(hintText: '要做什么（一句话）')),
+                const SizedBox(height: 8),
+                TextField(controller: note, minLines: 2, maxLines: 4, decoration: const InputDecoration(hintText: '补充说明（可选）')),
+                const SizedBox(height: 12),
+                const Text('交给谁做', style: TextStyle(fontSize: 12)),
+                Wrap(
+                  spacing: 6,
+                  children: [
+                    ChoiceChip(label: const Text('只记到待办'), selected: agent == null, onSelected: (_) => setS(() => agent = null)),
+                    for (final k in [SessionKind.claude, SessionKind.codex, SessionKind.harness])
+                      ChoiceChip(label: Text(kindLabel[k] ?? k.name), selected: agent == k, onSelected: (_) => setS(() => agent = k)),
+                  ],
+                ),
+              ],
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('取消')),
+            FilledButton(key: const Key('task-submit'), onPressed: () => Navigator.pop(ctx, true), child: Text(agent == null ? '记下来' : '建任务并开始')),
+          ],
+        ),
+      ),
+    );
+    final t = title.text.trim();
+    final n = note.text.trim().isEmpty ? null : note.text.trim();
+    if (go != true || t.length < 2 || !context.mounted) return;
+    if (agent == null) {
+      final ok = await run(context, () => app.api.addTask(project.id, t, note: n).then((_) => true), success: '已记到待办');
+      if (ok == true) onChanged();
+    } else {
+      final kind = agent!;
+      final pane = await run(context, () => app.api.startTask(project.id, t, kind, note: n));
+      if (pane != null && context.mounted) {
+        onChanged();
+        openSession(context, pane);
+      }
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -629,12 +685,28 @@ class _TasksTab extends StatelessWidget {
     if (doc == null) return const Center(child: CircularProgressIndicator(strokeWidth: 2));
     final tasks = exists ? parseTasks(doc!) : (todo: <TaskItem>[], done: <TaskItem>[]);
     final progress = taskProgress(tasks);
+    final newButton = Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Row(
+        children: [
+          Expanded(child: Text('任务写在 PROJECT.md 里，agent 做完会自己更新', style: TextStyle(fontSize: 12, color: p.mutedFg))),
+          FilledButton.icon(key: const Key('new-task'), icon: const Icon(Icons.add_rounded, size: 18), label: const Text('新建任务'), onPressed: () => _newTask(context)),
+        ],
+      ),
+    );
     if (progress == null) {
-      return Center(child: Padding(padding: const EdgeInsets.all(28), child: Text('还没有任务记录。让 agent 做完事后在 PROJECT.md 的「任务记录」里写。', textAlign: TextAlign.center, style: TextStyle(color: p.mutedFg, fontSize: 13, height: 1.5))));
+      return ListView(
+        padding: const EdgeInsets.all(12),
+        children: [
+          newButton,
+          Padding(padding: const EdgeInsets.all(28), child: Text('还没有任务记录。新建任务，或让 agent 做完事后在 PROJECT.md 的「任务记录」里写。', textAlign: TextAlign.center, style: TextStyle(color: p.mutedFg, fontSize: 13, height: 1.5))),
+        ],
+      );
     }
     return ListView(
       padding: const EdgeInsets.all(12),
       children: [
+        newButton,
         _InfoCard(
           icon: Icons.checklist_rounded,
           title: '进度',

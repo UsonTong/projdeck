@@ -95,3 +95,45 @@ test("补档案：占位符不算已有描述；Claude 写了简介就能取到"
 test("补档案的任务：要求读项目、只改 PROJECT.md、不写密码、不编造", () => {
   for (const must of ["git", "PROJECT.md", "不要改项目里的任何其他文件", "密码、密钥、令牌一律不要写", "不要编造", "projdeck:description"]) assert.ok(BACKFILL_PROMPT.includes(must), must);
 });
+
+import { NUDGE_PROMPT, addTask, completeTask, hasOpenTask, introPrompt, taskPrompt } from "./projectDoc.ts";
+
+test("加待办：替掉「（暂无）」占位，再加的追加在后面；说明接在标题后", () => {
+  const d0 = renderProjectDoc({ name: "P", description: "d" });
+  const d1 = addTask(d0, "修登录超时", "接口 30 秒超时")!;
+  assert.ok(d1.includes("- [ ] 修登录超时：接口 30 秒超时"));
+  const todo = d1.slice(d1.indexOf("### 待办"), d1.indexOf("### 已完成"));
+  assert.ok(!todo.includes("（暂无）"), "待办里的占位被替掉");
+  assert.ok(d1.slice(d1.indexOf("### 已完成")).includes("（暂无）"), "已完成的占位不受影响");
+  const d2 = addTask(d1, "做支付")!;
+  assert.ok(d2.indexOf("修登录超时") < d2.indexOf("做支付"));
+  assert.equal(addTask("# 没有任务记录的文档", "x"), null);
+});
+
+test("标成完成：从待办删掉，加到已完成（带日期和总结）；待办空了放回占位", () => {
+  let d = renderProjectDoc({ name: "P", description: "d" });
+  d = addTask(d, "修登录超时")!;
+  d = addTask(d, "做支付")!;
+  const done = completeTask(d, "修登录超时", "改了 auth.ts", "2026-11-22")!;
+  assert.ok(!hasOpenTask(done, "修登录超时") && hasOpenTask(done, "做支付"));
+  assert.ok(done.includes("- 2026-11-22：修登录超时（改了 auth.ts）"));
+  const all = completeTask(done, "做支付", undefined, "2026-11-23")!;
+  const todo = all.slice(all.indexOf("### 待办"), all.indexOf("### 已完成"));
+  assert.ok(todo.includes("（暂无）"), "待办空了放回占位");
+  assert.ok(all.includes("- 2026-11-23：做支付"));
+  assert.equal(completeTask(all, "不存在的任务"), null);
+});
+
+test("手写的其他内容不会被任务操作动到", () => {
+  const d = renderProjectDoc({ name: "P", description: "d" }).replace("## 聊天室", "## 聊天室\n\n手写一句");
+  const out = addTask(d, "任务一")!;
+  assert.ok(out.includes("手写一句") && out.includes("### 其他服务器（手写，projdeck 不会改）"));
+});
+
+test("提示词：任务、提醒、开场白都带着关键约定", () => {
+  const t = taskPrompt("修登录超时", "30 秒");
+  assert.ok(t.includes("修登录超时") && t.includes("30 秒") && t.includes("PROJECT.md") && t.includes("移到「已完成」"));
+  assert.ok(NUDGE_PROMPT.includes("无需记录") && NUDGE_PROMPT.includes("任务记录"));
+  const i = introPrompt("骑车网", "/home/x/Projects/qichewang");
+  assert.ok(i.includes("/home/x/Projects/qichewang/PROJECT.md") && i.includes("已读") && i.includes("不要把密码"));
+});

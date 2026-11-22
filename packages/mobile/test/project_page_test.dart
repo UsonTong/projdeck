@@ -34,6 +34,13 @@ const md = '''# 骑车网
 
 class FakeApi extends Api {
   FakeApi(super.conn);
+  final posts = <String>[];
+
+  @override
+  Future<dynamic> post(String path, [Object? body]) async {
+    posts.add('$path $body');
+    return <String, dynamic>{'paneId': 'new-pane'};
+  }
   bool docExists = true;
   String doc = md;
   List<Map<String, dynamic>> online = [
@@ -229,6 +236,26 @@ void main() {
 
 // 概览里的卡片
 void overviewTests() {
+  testWidgets('任务：新建任务只记到待办 → POST /tasks，带标题；标题太短不提交', (t) async {
+    final api = await mount(t, project());
+    await openTab(t, '任务');
+    await t.tap(find.byKey(const Key('new-task')));
+    await t.pumpAndSettle();
+    await t.enterText(find.byKey(const Key('task-title')), '修');
+    await t.tap(find.byKey(const Key('task-submit')));
+    await t.pumpAndSettle();
+    expect(api.posts.where((p) => p.contains('/tasks')), isEmpty, reason: '一个字的标题不提交');
+    await t.tap(find.byKey(const Key('new-task')));
+    await t.pumpAndSettle();
+    await t.enterText(find.byKey(const Key('task-title')), '修登录超时');
+    await t.tap(find.byKey(const Key('task-submit')));
+    await t.pumpAndSettle();
+    final post = api.posts.firstWhere((p) => p.contains('/api/projects/qcw/tasks'), orElse: () => '');
+    expect(post, isNotEmpty, reason: api.posts.join('\n'));
+    expect(post, contains('修登录超时'));
+    expect(post, isNot(contains('/start')), reason: '没选 agent 只记待办');
+  });
+
   testWidgets('概览：有任务进度条（百分比），待办用图标列出，不是一整篇文字', (t) async {
     await mount(t, project());
     expect(find.byKey(const Key('task-progress')), findsOneWidget);

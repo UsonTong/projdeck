@@ -33,6 +33,8 @@ export interface Project {
   note?: string;
   /** 项目描述：做什么、给谁用、现状。写进项目文件夹的 PROJECT.md；新建项目时必填，旧项目没有。 */
   description?: string;
+  /** 做完一轮、PROJECT.md 的任务记录没更新时，提醒 agent 留痕（只提醒一次）。未设置视为开启。 */
+  nudge?: boolean;
   /** 绑定到这个项目的客户机器：项目里的对话、聊天室都能直接连它。离线也保留（记着名字和编号）。 */
   machines?: ProjectMachine[];
   /** 「自定义」排序下的位置（拖动调整），越小越靠前。 */
@@ -210,6 +212,8 @@ export interface UpdateProjectBody {
   note?: string;
   /** 项目描述；会同步写进 PROJECT.md。 */
   description?: string;
+  /** 做完没留痕时提醒 agent。 */
+  nudge?: boolean;
   /** 绑定的客户机器（整体替换）；会同步写进 PROJECT.md 的「服务器与连接」。 */
   machines?: ProjectMachine[];
   name?: string;

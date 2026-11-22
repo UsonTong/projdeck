@@ -119,6 +119,13 @@ export const api = {
   notifyTest: () => request<void>("POST", "/api/notify/test").then(() => undefined),
   /** 在聊天室里新建一个 agent 实例，name 为空就保留 claude-2 这样的默认名。 */
   createChatAgent: (base: "claude" | "codex" | "agy" | "deepseek", name: string) => request<void>("POST", "/api/chat/agents", { base, name }),
+  /** 任务：写在项目 PROJECT.md 的「任务记录」里。 */
+  addTask: (projectId: string, title: string, note?: string) => request<{ ok: true }>("POST", `/api/projects/${encodeURIComponent(projectId)}/tasks`, { title, note }),
+  completeTask: (projectId: string, title: string, summary?: string) =>
+    request<{ ok: true }>("POST", `/api/projects/${encodeURIComponent(projectId)}/tasks/complete`, { title, summary }),
+  /** 建任务并交给一个新开的 agent 去做；返回新对话。 */
+  startTask: (projectId: string, title: string, kind: SessionKind, note?: string) =>
+    request<{ paneId: string }>("POST", `/api/projects/${encodeURIComponent(projectId)}/tasks/start`, { title, kind, note }),
   /** 旧项目补档案：新开一个 Claude 对话，读项目、补全 PROJECT.md。 */
   backfillProjectDocs: (id: string) => request<{ paneId: string }>("POST", `/api/projects/${encodeURIComponent(id)}/backfill-docs`),
   /** 项目文件夹里的 PROJECT.md。 */

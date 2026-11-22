@@ -22,6 +22,7 @@ import { useRoomPurposes } from "@/lib/chatRoomProjects.ts";
 import { parseServerItems, parseTasks, plain, stripMarkers, taskProgress, type ServerIcon as ServerIconKey, type TaskItem } from "@/lib/projectDoc.ts";
 import { cn } from "@/lib/utils";
 import { Markdown } from "./Markdown.tsx";
+import { TodoActions } from "./ProjectTasks.tsx";
 
 const SERVER_ICONS: Record<ServerIconKey, typeof ServerIcon> = {
   repo: GitBranchIcon,
@@ -65,13 +66,14 @@ function Stat({ icon, n, label, tone }: { icon: ReactNode; n: number; label: str
   );
 }
 
-function TodoRow({ t }: { t: TaskItem }) {
+function TodoRow({ t, actions }: { t: TaskItem; actions?: ReactNode }) {
   return (
     <li className="flex items-start gap-2 text-sm">
       <CircleIcon className="mt-0.5 size-4 shrink-0 text-muted-foreground" />
-      <span className="line-clamp-2 [overflow-wrap:anywhere]" title={plain(t.text)}>
+      <span className="line-clamp-2 min-w-0 flex-1 [overflow-wrap:anywhere]" title={plain(t.text)}>
         {plain(t.text)}
       </span>
+      {actions}
     </li>
   );
 }
@@ -242,7 +244,7 @@ export function OverviewDashboard(props: {
 }
 
 /** 「任务」栏：进度条加待办、已完成两组（带图标和日期），不是一整篇文字。 */
-export function TasksPanel(props: { content: string | null; exists: boolean; header?: ReactNode }) {
+export function TasksPanel(props: { project: ProjectView; content: string | null; exists: boolean; header?: ReactNode; onChanged?: () => void }) {
   if (props.content === null) return <Spinner className="mx-auto my-6 text-muted-foreground" />;
   const tasks = parseTasks(props.content);
   const progress = taskProgress(tasks);
@@ -264,7 +266,7 @@ export function TasksPanel(props: { content: string | null; exists: boolean; hea
       )}
       {tasks.todo.length > 0 && (
         <Card icon={<CircleIcon />} title={`待办 ${tasks.todo.length}`}>
-          <ul className="flex flex-col gap-2">{tasks.todo.map((t, i) => <TodoRow key={i} t={t} />)}</ul>
+          <ul className="flex flex-col gap-2">{tasks.todo.map((t, i) => <TodoRow key={i} t={t} actions={<TodoActions project={props.project} title={t.text} onChanged={props.onChanged} />} />)}</ul>
         </Card>
       )}
       {tasks.done.length > 0 && (

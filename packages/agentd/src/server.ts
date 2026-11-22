@@ -16,6 +16,7 @@ import type {
   DeviceView,
   KeysBody,
   PromptBody,
+  SessionKind,
   Settings,
   StartSessionBody,
   UpdateProjectBody,
@@ -565,6 +566,19 @@ export async function buildServer(config: Config, service: ProjdeckService, herd
     })();
     return reply.status(202).send({ started: ids });
   });
+
+  // 任务：写在项目 PROJECT.md 的「任务记录」里（待办 / 已完成）
+  app.post<{ Params: { id: string }; Body: { title?: string; note?: string } }>("/api/projects/:id/tasks", async (req) => {
+    service.addProjectTask(req.params.id, String(req.body?.title ?? ""), req.body?.note);
+    return { ok: true };
+  });
+  app.post<{ Params: { id: string }; Body: { title?: string; summary?: string } }>("/api/projects/:id/tasks/complete", async (req) => {
+    service.completeProjectTask(req.params.id, String(req.body?.title ?? ""), req.body?.summary);
+    return { ok: true };
+  });
+  app.post<{ Params: { id: string }; Body: { title?: string; kind?: string; note?: string } }>("/api/projects/:id/tasks/start", async (req) =>
+    service.startProjectTask(req.params.id, String(req.body?.title ?? ""), String(req.body?.kind ?? "claude") as SessionKind, req.body?.note),
+  );
 
   // 项目文件夹里的 PROJECT.md（简介、服务器、聊天室、任务记录）
   app.get<{ Params: { id: string } }>("/api/projects/:id/doc", async (req) => service.readProjectDoc(req.params.id));

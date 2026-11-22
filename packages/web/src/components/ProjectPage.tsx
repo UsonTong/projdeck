@@ -17,6 +17,7 @@ import { RoomList, RoomNameDialog, useGroupedRooms } from "./ChatRoomList.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { BoundMachines } from "./ProjectMachines.tsx";
 import { OverviewDashboard, TasksPanel } from "./ProjectOverview.tsx";
+import { TasksHeader } from "./ProjectTasks.tsx";
 import { AgentPickerDialog, SessionRow } from "./Overview.tsx";
 import { ProjectSettingsDialog } from "./ProjectSettings.tsx";
 
@@ -142,7 +143,7 @@ export function ProjectPage({ projectId, tab }: { projectId: string; tab: string
           {current === "chats" && <Chats project={project} sessions={by("chat")} />}
           {current === "remote" && <Remote project={project} sessions={by("remote")} />}
           {current === "rooms" && <Rooms project={project} rooms={rooms} />}
-          {current === "tasks" && <TasksPanel content={doc.content} exists={doc.exists} />}
+          {current === "tasks" && <TasksPanel project={project} content={doc.content} exists={doc.exists} onChanged={doc.reload} header={<TasksHeader project={project} onChanged={doc.reload} />} />}
         </div>
       </div>
       <ProjectSettingsDialog project={project} open={settings} onOpenChange={setSettings} />

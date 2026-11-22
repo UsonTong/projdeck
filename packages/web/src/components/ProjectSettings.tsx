@@ -121,6 +121,19 @@ export function ProjectSettingsDialog(props: { project: ProjectView; open: boole
               推送这个项目的完成 / 需处理通知
             </FieldLabel>
           </Field>
+          <Field orientation="horizontal">
+            <Checkbox
+              id={`nudge-${project.id}`}
+              checked={project.nudge !== false}
+              onCheckedChange={(v) => void api.updateProject(project.id, { nudge: v === true }).catch(fail)}
+            />
+            <div className="flex flex-col gap-0.5">
+              <FieldLabel htmlFor={`nudge-${project.id}`} className="font-normal">
+                做完一轮没更新 PROJECT.md 时，提醒 agent 留痕
+              </FieldLabel>
+              <FieldDescription>只在做了一阵子、任务记录没动时提醒一次；agent 说无需记录就不再追问。</FieldDescription>
+            </div>
+          </Field>
         </FieldGroup>
         <DialogFooter className="sm:justify-between">
           <Button variant="outline" onClick={() => void archive()}>

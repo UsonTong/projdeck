@@ -127,6 +127,14 @@ class Api {
   Future<void> prompt(String paneId, String text, List<String> files) => post('${pane(paneId)}/prompt', {'text': text, 'files': files});
   Future<void> keys(String paneId, List<String> keys) => post('${pane(paneId)}/keys', {'keys': keys});
   Future<void> cancel(String paneId) => post('${pane(paneId)}/cancel');
+  /// 任务写在项目 PROJECT.md 的「任务记录」里。
+  Future<void> addTask(String projectId, String title, {String? note}) =>
+      post('/api/projects/${Uri.encodeComponent(projectId)}/tasks', {'title': title, 'note': ?note});
+
+  /// 建任务并交给一个新开的 agent；返回新对话的 id。
+  Future<String> startTask(String projectId, String title, SessionKind kind, {String? note}) async =>
+      (await post('/api/projects/${Uri.encodeComponent(projectId)}/tasks/start', {'title': title, 'kind': kind.name, 'note': ?note}))['paneId'];
+
   /// 项目文件夹里的 PROJECT.md（不存在时 exists 为 false）。
   Future<({bool exists, String content})> projectDoc(String id) async {
     final j = await get('/api/projects/${Uri.encodeComponent(id)}/doc') as Map<String, dynamic>;

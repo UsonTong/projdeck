@@ -4,6 +4,7 @@ import { SUPPORTED_PROTOCOL } from "./herdr/types.ts";
 import { ProjectStore } from "./projects/store.ts";
 import { buildServer } from "./server.ts";
 import { ProjdeckService } from "./service.ts";
+import { DocNudger } from "./docNudge.ts";
 import { Notifier } from "./notifier.ts";
 import { PushService } from "./push.ts";
 import { startAutoTrust } from "./trust.ts";
@@ -35,7 +36,13 @@ herdr
   .catch((err: Error) => app.log.warn(`暂时无法连接 herdr：${err.message}`));
 herdr.subscribe();
 // 会话完成 / 需处理时推送到手机
-const notifier = new Notifier(service, herdr, push, notifyStream);
+// 做完一轮、PROJECT.md 的任务记录没更新时，提醒 agent 留痕（只提醒一次）
+const nudger = new DocNudger({
+  project: (id) => service.nudgeState(id),
+  prompt: (paneId, text) => service.prompt(paneId, text),
+  log: (m) => app.log.info(m),
+});
+const notifier = new Notifier(service, herdr, push, notifyStream, { onTurnDone: (t) => void nudger.onTurnDone(t) });
 notifier.start();
 const stopAutoTrust = startAutoTrust(herdr, () => store.settings.autoTrust, (paneId) =>
   app.log.info(`已自动信任 ${paneId} 的工作目录`),

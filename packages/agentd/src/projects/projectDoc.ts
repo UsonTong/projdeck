@@ -186,3 +186,100 @@ export const BACKFILL_PROMPT = [
   "",
   "只修改 PROJECT.md，不要改项目里的任何其他文件。写完用一句话告诉我补了什么。",
 ].join("\n");
+
+// ---- 任务：在「任务记录」里加一条待办、把一条待办标成完成 ----
+
+const TODO_HEADING = "### 待办";
+const DONE_HEADING = "### 已完成";
+const EMPTY_MARK = "（暂无）";
+
+const today = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
+
+/** 找到某个 ### 小节：返回 [标题行下标, 下一个同级或更高级标题的下标)。 */
+function sectionRange(lines: string[], heading: string): [number, number] | null {
+  const start = lines.findIndex((l) => l.trim() === heading);
+  if (start < 0) return null;
+  let end = lines.length;
+  for (let i = start + 1; i < lines.length; i++) {
+    if (/^#{1,3}\s/.test(lines[i]!)) {
+      end = i;
+      break;
+    }
+  }
+  return [start, end];
+}
+
+/** 在某一节末尾追加一行；节里只有「（暂无）」占位时，先把占位去掉。 */
+function appendToSection(doc: string, heading: string, line: string): string | null {
+  const lines = doc.split("\n");
+  const range = sectionRange(lines, heading);
+  if (!range) return null;
+  const [start, end] = range;
+  const body = lines.slice(start + 1, end).filter((l) => l.trim() !== EMPTY_MARK);
+  while (body.length && body[body.length - 1]!.trim() === "") body.pop();
+  while (body.length && body[0]!.trim() === "") body.shift();
+  const out = [...lines.slice(0, start + 1), "", ...body, line, "", ...lines.slice(end)];
+  return out.join("\n");
+}
+
+const clean1 = (s: string) => s.replace(/\s+/g, " ").trim();
+
+/** 加一条待办：`- [ ] 标题`，有说明就接在后面。任务记录不在文档里时返回 null。 */
+export function addTask(doc: string, title: string, note?: string): string | null {
+  const t = clean1(title);
+  const n = note ? clean1(note) : "";
+  return appendToSection(doc, TODO_HEADING, `- [ ] ${t}${n ? `：${n}` : ""}`);
+}
+
+/** 把待办里标题以 title 开头的第一条标成完成：从待办删掉，加到已完成（`- 日期：标题`，有总结就接在后面）。找不到返回 null。 */
+export function completeTask(doc: string, title: string, summary?: string, date = today()): string | null {
+  const t = clean1(title);
+  const lines = doc.split("\n");
+  const range = sectionRange(lines, TODO_HEADING);
+  if (!range) return null;
+  const [start, end] = range;
+  const at = lines.findIndex((l, i) => i > start && i < end && /^\s*[-*]\s+\[ \]\s+/.test(l) && clean1(l.replace(/^\s*[-*]\s+\[ \]\s+/, "")).startsWith(t));
+  if (at < 0) return null;
+  lines.splice(at, 1);
+  // 待办空了就放回占位
+  const after = sectionRange(lines, TODO_HEADING)!;
+  if (!lines.slice(after[0] + 1, after[1]).some((l) => l.trim() && l.trim() !== EMPTY_MARK)) {
+    lines.splice(after[0] + 1, after[1] - after[0] - 1, "", EMPTY_MARK, "");
+  }
+  const s = summary ? clean1(summary) : "";
+  return appendToSection(lines.join("\n"), DONE_HEADING, `- ${date}：${t}${s ? `（${s}）` : ""}`);
+}
+
+/** 待办里有没有标题以 title 开头的（没勾的）。 */
+export function hasOpenTask(doc: string, title: string): boolean {
+  const t = clean1(title);
+  return doc.split("\n").some((l) => /^\s*[-*]\s+\[ \]\s+/.test(l) && clean1(l.replace(/^\s*[-*]\s+\[ \]\s+/, "")).startsWith(t));
+}
+
+// ---- 给 agent 的任务提示 ----
+
+export function taskPrompt(title: string, note?: string): string {
+  return [
+    `请完成这个任务：${clean1(title)}${note ? `\n\n补充说明：${note.trim()}` : ""}`,
+    "",
+    `开始前先读本目录的 \`${PROJECT_FILE}\`（项目简介、服务器怎么连、聊天室用途、待办和已完成）。`,
+    `做完后，在 \`${PROJECT_FILE}\` 的「任务记录」里把这一条从「待办」移到「已完成」，写上日期、做了什么、改了哪些文件、下一步。只改「任务记录」，不要动 projdeck 托管的块，不要写密码。`,
+  ].join("\n");
+}
+
+/** 做完一轮、PROJECT.md 却没有更新时，提醒 agent 留痕（只提醒一次）。 */
+export const NUDGE_PROMPT = [
+  `刚才这一轮做了不少事，但 ${PROJECT_FILE} 的「任务记录」还没更新。`,
+  "请现在补上：做完的事从「待办」移到「已完成」（日期、做了什么、改了哪些文件、下一步），新发现还没做的事追加到「待办」。",
+  "如果这一轮其实没有做需要记录的事（只是聊天或查看），回复「无需记录」即可，什么都不用改。",
+].join("\n");
+
+/** 新开 DeepSeek 对话时发的第一条：它不会自动读 CLAUDE.md / AGENTS.md，所以把项目约定直接告诉它。 */
+export function introPrompt(projectName: string, dir: string): string {
+  return [
+    `你现在在项目「${projectName}」里工作，项目目录是 ${dir}。`,
+    `开始任何工作前，先读 ${dir}/${PROJECT_FILE}：项目简介、服务器怎么连、聊天室用途、待办和已完成的任务都在里面。`,
+    "每做完一件事，在它的「任务记录」里留痕：把这一条从「待办」移到「已完成」，写上日期、做了什么、改了哪些文件、下一步。新发现还没做的事追加到「待办」。不要把密码、密钥写进任何 md 文件。",
+    "读完回复「已读」两个字即可，等我下一步指示。",
+  ].join("\n");
+}
