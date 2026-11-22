@@ -675,6 +675,13 @@ export class ProjdeckService {
     if (!REMOTE_ASSIST_KINDS.includes(session.kind)) throw httpError(400, "远程协助目前只支持 Claude Code、Codex、DeepSeek 和 Antigravity 的对话");
   }
 
+  /** 能拉进聊天室的已有会话：经 projdeck 转发消息，所以只要是能收消息、能读回复的 AI 对话。 */
+  async assertChatAttachable(paneId: string): Promise<void> {
+    if (!paneId) throw httpError(400, "没有指定要拉进聊天室的会话");
+    const { session } = await this.lookup(paneId);
+    if (!["claude", "codex", "pi", "agy", "harness"].includes(session.kind)) throw httpError(400, "只有 Claude、Codex、Pi、Agy 和 DeepSeek 的对话能拉进聊天室");
+  }
+
   async cancel(paneId: string): Promise<void> {
     const { session } = await this.lookup(paneId);
     if (session.kind === "harness") return this.harness.cancel(session.conversationId!);

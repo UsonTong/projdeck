@@ -118,6 +118,8 @@ export const api = {
   notifyTest: () => request<void>("POST", "/api/notify/test").then(() => undefined),
   /** 在聊天室里新建一个 agent 实例，name 为空就保留 claude-2 这样的默认名。 */
   createChatAgent: (base: "claude" | "codex" | "agy" | "deepseek", name: string) => request<void>("POST", "/api/chat/agents", { base, name }),
+  /** 把已经存在的会话拉进聊天室：聊天室里 @ 这个名字，消息就转发给那个会话。 */
+  attachChatSession: (pane: string, name: string) => request<void>("POST", "/api/chat/agents", { base: "session", name, pane }),
   rename: (paneId: string, label: string | null) => request("POST", `${pane(paneId)}/rename`, { label }),
   moveBefore: (paneId: string, beforePaneId: string | null) => request("POST", `${pane(paneId)}/move-before`, { beforePaneId }),
   moveToProject: (paneId: string, projectId: string) => request("POST", `${pane(paneId)}/project`, { projectId }),

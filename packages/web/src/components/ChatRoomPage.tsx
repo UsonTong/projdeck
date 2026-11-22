@@ -26,13 +26,14 @@ import { Input } from "@/components/ui/input";
 import { api } from "../api.ts";
 import { Spinner } from "@/components/ui/spinner";
 import { cn } from "@/lib/utils";
-import { useWide } from "../live.ts";
+import { useLive, useWide } from "../live.ts";
 import { openSession } from "../router.ts";
 import { AgentIcon } from "./AgentIcon.tsx";
 import { confirmDialog } from "./Confirm.tsx";
 import { Markdown } from "./Markdown.tsx";
 import { useStickToBottom } from "./useStickToBottom.ts";
 import { announceRoom, onRoomSelected } from "@/lib/chatChannels.ts";
+import { attachableSessions, defaultAgentName } from "@/lib/chatAttach.ts";
 
 /** 聊天室里的一条消息（agentchattr 的消息格式）。 */
 interface Msg {
@@ -113,6 +114,12 @@ export function ChatRoomPage() {
   /** 「新建 agent」对话框：选类型、起名字，agentd 去 herdr 里启动一个。 */
   const [adding, setAdding] = useState<{ base: ChatAgentBase; name: string } | null>(null);
   const [addingBusy, setAddingBusy] = useState(false);
+  // 「新建」启动一个新的 agent；「已有会话」把已经建好的对话拉进聊天室
+  const [addMode, setAddMode] = useState<"new" | "existing">("new");
+  const [pickedPane, setPickedPane] = useState<string | null>(null);
+  const [sessionQuery, setSessionQuery] = useState("");
+  const { overview } = useLive();
+  const attachable = attachableSessions(overview, sessionQuery);
   const pendingRoom = useRef<string | null>(null);
   const roomRef = useRef(room);
   roomRef.current = room;
@@ -452,7 +459,8 @@ export function ChatRoomPage() {
         )}
       </div>
 
-      {agents.length > 0 && (
+      {/* 一个 agent 都没有时也要显示这一行：「+ 新 agent」是唯一能把第一个 agent 加进来的入口 */}
+      {connected && (
         <div className="flex flex-wrap gap-x-4 gap-y-1 border-b px-3 py-1.5 text-xs">
           {agents.map((a) => {
             const thinking = a.busy || typing.has(a.name);
@@ -470,7 +478,12 @@ export function ChatRoomPage() {
           })}
           <button
             className="inline-flex items-center gap-0.5 rounded-full border border-dashed px-2 text-[11px] text-muted-foreground transition-colors hover:bg-accent"
-            onClick={() => setAdding({ base: "claude", name: "" })}
+            onClick={() => {
+              setAddMode("new");
+              setPickedPane(null);
+              setSessionQuery("");
+              setAdding({ base: "claude", name: "" });
+            }}
           >
             <PlusIcon className="size-3" /> 新 agent
           </button>
@@ -561,13 +574,57 @@ export function ChatRoomPage() {
       <Dialog open={!!adding} onOpenChange={(open) => !open && setAdding(null)}>
         <DialogContent>
           <DialogHeader>
-            <DialogTitle>新建一个 agent</DialogTitle>
+            <DialogTitle>加一个 agent</DialogTitle>
             <DialogDescription>
-              会在电脑上启动一个新的 Claude 或 Codex 会话并把它加进聊天室。名字留空就用默认的 claude-2 这种。
+              {addMode === "new"
+                ? "会在电脑上启动一个新的 Claude 或 Codex 会话并把它加进聊天室。名字留空就用默认的 claude-2 这种。"
+                : "选一个已经建好的对话拉进聊天室：在聊天室里 @ 它的名字，消息就转发给那个对话，它的回复再发回聊天室。"}
             </DialogDescription>
           </DialogHeader>
           <div className="flex flex-col gap-3 py-1">
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-2 gap-1 rounded-lg bg-muted p-0.5 text-sm" role="tablist" aria-label="加入方式">
+              {(["new", "existing"] as const).map((m) => (
+                <button
+                  key={m}
+                  role="tab"
+                  aria-selected={addMode === m}
+                  onClick={() => setAddMode(m)}
+                  className={cn("rounded-md px-3 py-1 transition-colors", addMode === m ? "bg-background shadow-xs" : "text-muted-foreground hover:text-foreground")}
+                >
+                  {m === "new" ? "新建" : "已有会话"}
+                </button>
+              ))}
+            </div>
+            {addMode === "existing" && (
+              <div className="flex flex-col gap-2">
+                <Input value={sessionQuery} placeholder="搜索对话名称或项目" onChange={(e) => setSessionQuery(e.target.value)} />
+                <div className="flex max-h-56 flex-col gap-0.5 overflow-y-auto rounded-lg border p-1" role="listbox" aria-label="已有会话">
+                  {attachable.length === 0 ? (
+                    <p className="px-2 py-3 text-center text-xs text-muted-foreground">没有可以拉进来的对话</p>
+                  ) : (
+                    attachable.map((a) => (
+                      <button
+                        key={a.paneId}
+                        role="option"
+                        aria-selected={pickedPane === a.paneId}
+                        onClick={() => {
+                          setPickedPane(a.paneId);
+                          setAdding((cur) => cur && { ...cur, name: cur.name || defaultAgentName(a.title) });
+                        }}
+                        className={cn("flex items-center gap-2 rounded-md px-2 py-1.5 text-left text-sm", pickedPane === a.paneId ? "bg-accent" : "hover:bg-accent/60")}
+                      >
+                        <AgentIcon kind={a.kind} size="sm" />
+                        <span className="min-w-0 flex-1">
+                          <span className="block truncate">{a.title}</span>
+                          <span className="block truncate text-xs text-muted-foreground">{a.project}</span>
+                        </span>
+                      </button>
+                    ))
+                  )}
+                </div>
+              </div>
+            )}
+            <div className={cn("grid grid-cols-2 gap-2", addMode === "existing" && "hidden")}>
               {CHAT_AGENT_KINDS.map(([k, label]) => (
                 <button
                   key={k}
@@ -584,7 +641,7 @@ export function ChatRoomPage() {
             <Input
               autoFocus
               value={adding?.name ?? ""}
-              placeholder="名字（可以中文，比如：架构师）"
+              placeholder={addMode === "existing" ? "它在聊天室里的名字（必填，可以中文）" : "名字（可以中文，比如：架构师）"}
               onChange={(e) => setAdding((a) => a && { ...a, name: e.target.value })}
               onKeyDown={(e) => {
                 if (e.key === "Enter" && !e.nativeEvent.isComposing) void submitAgent();
@@ -598,8 +655,8 @@ export function ChatRoomPage() {
             <Button variant="ghost" onClick={() => setAdding(null)}>
               取消
             </Button>
-            <Button disabled={addingBusy} onClick={() => void submitAgent()}>
-              {addingBusy ? "启动中…" : "启动"}
+            <Button disabled={addingBusy || (addMode === "existing" && (!pickedPane || !(adding?.name ?? "").trim()))} onClick={() => void submitAgent()}>
+              {addingBusy ? "启动中…" : addMode === "existing" ? "拉进聊天室" : "启动"}
             </Button>
           </DialogFooter>
         </DialogContent>
@@ -611,8 +668,14 @@ export function ChatRoomPage() {
     if (!adding) return;
     setAddingBusy(true);
     try {
-      await api.createChatAgent(adding.base, adding.name.trim());
-      toast.success("正在启动，几秒后出现在上面的在线列表里");
+      if (addMode === "existing") {
+        if (!pickedPane) throw new Error("先选一个对话");
+        await api.attachChatSession(pickedPane, adding.name.trim());
+        toast.success("正在加入，几秒后出现在上面的在线列表里");
+      } else {
+        await api.createChatAgent(adding.base, adding.name.trim());
+        toast.success("正在启动，几秒后出现在上面的在线列表里");
+      }
       setAdding(null);
     } catch (err) {
       toast.error(`启动失败：${(err as Error).message}`);

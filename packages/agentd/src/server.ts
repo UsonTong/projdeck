@@ -437,16 +437,24 @@ export async function buildServer(config: Config, service: ProjdeckService, herd
   app.get("/ws/chat", { websocket: true }, (socket, req) => chatRoom.attach(socket, String(req.headers["user-agent"] ?? "")));
 
   /** 能在聊天室里新建的 agent 类型。agy / deepseek 经 projdeck 转发，各自占一个 projdeck 会话。 */
-  const CHAT_AGENT_BASES = new Set(["claude", "codex", "agy", "deepseek"]);
+  const CHAT_AGENT_BASES = new Set(["claude", "codex", "agy", "deepseek", "session"]);
 
   // 在聊天室里新建一个 agent 实例（claude / codex / agy / deepseek），可以顺便起个名字。
   // 实际启动交给 agentchattr 的 start_agent.sh：它在 herdr 里开面板、注册、再改名。
-  app.post<{ Body: { base?: string; name?: string } }>("/api/chat/agents", async (req, reply) => {
+  // base 为 session 时是「把已经存在的会话拉进聊天室」：带上那个会话的 id（pane），聊天室的消息转发给它。
+  app.post<{ Body: { base?: string; name?: string; pane?: string } }>("/api/chat/agents", async (req, reply) => {
     const base = String(req.body?.base ?? "");
     if (!CHAT_AGENT_BASES.has(base)) throw httpError(400, `不支持的 agent 类型：${base}`);
     const name = String(req.body?.name ?? "").trim().slice(0, 20);
+    const args = [base, name];
+    if (base === "session") {
+      const pane = String(req.body?.pane ?? "");
+      await service.assertChatAttachable(pane);
+      if (!name) throw httpError(400, "请给它起个名字，聊天室里要用这个名字 @ 它");
+      args.push(pane);
+    }
     if (!existsSync(config.chatroomAgentsScript)) throw httpError(409, "找不到聊天室的启动脚本 start_agent.sh");
-    const child = spawn(config.chatroomAgentsScript, [base, name], { detached: true, stdio: "ignore", cwd: dirname(config.chatroomAgentsScript) });
+    const child = spawn(config.chatroomAgentsScript, args, { detached: true, stdio: "ignore", cwd: dirname(config.chatroomAgentsScript) });
     child.unref();
     return reply.status(202).send({ ok: true });
   });
