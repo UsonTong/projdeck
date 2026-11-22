@@ -549,6 +549,23 @@ export async function buildServer(config: Config, service: ProjdeckService, herd
     return project;
   });
 
+  // 旧项目补档案：让 Claude 读项目、补全 PROJECT.md。不带 id 就是所有还没有描述的项目（一个一个开，后台进行）。
+  app.post<{ Params: { id: string } }>("/api/projects/:id/backfill-docs", async (req) => service.backfillProjectDocs(req.params.id));
+  app.post("/api/projects/backfill-docs", async (_req, reply) => {
+    const ids = service.projectsWithoutDescription().map((p) => p.id);
+    void (async () => {
+      for (const id of ids) {
+        try {
+          await service.backfillProjectDocs(id);
+        } catch (err) {
+          app.log.warn(`补 ${id} 的 PROJECT.md 失败：${(err as Error).message}`);
+        }
+      }
+      live.scheduleOverview();
+    })();
+    return reply.status(202).send({ started: ids });
+  });
+
   // 项目文件夹里的 PROJECT.md（简介、服务器、聊天室、任务记录）
   app.get<{ Params: { id: string } }>("/api/projects/:id/doc", async (req) => service.readProjectDoc(req.params.id));
 

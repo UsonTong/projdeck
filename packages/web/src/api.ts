@@ -119,6 +119,8 @@ export const api = {
   notifyTest: () => request<void>("POST", "/api/notify/test").then(() => undefined),
   /** 在聊天室里新建一个 agent 实例，name 为空就保留 claude-2 这样的默认名。 */
   createChatAgent: (base: "claude" | "codex" | "agy" | "deepseek", name: string) => request<void>("POST", "/api/chat/agents", { base, name }),
+  /** 旧项目补档案：新开一个 Claude 对话，读项目、补全 PROJECT.md。 */
+  backfillProjectDocs: (id: string) => request<{ paneId: string }>("POST", `/api/projects/${encodeURIComponent(id)}/backfill-docs`),
   /** 项目文件夹里的 PROJECT.md。 */
   projectDoc: (id: string) => request<{ exists: boolean; content: string }>("GET", `/api/projects/${encodeURIComponent(id)}/doc`),
   /** 聊天室属于哪个项目（房间名 → 项目 id；没记录的是临时的）。 */

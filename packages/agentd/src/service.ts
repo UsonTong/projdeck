@@ -26,7 +26,7 @@ import { findClaudeTranscript, parseClaudeRecords, type ClaudeParseContext } fro
 import { MediaStore, collapseById } from "./media.ts";
 import { listSlashCommands, type SlashCommand } from "./commands.ts";
 import { herdrAgentName } from "./herdr/agentName.ts";
-import { PROJECT_FILE, ensureProjectDocs, renderRoomsBlock, renderServersBlock } from "./projects/projectDoc.ts";
+import { BACKFILL_PROMPT, DESCRIPTION_PLACEHOLDER, PROJECT_FILE, ensureProjectDocs, filledDescription, renderRoomsBlock, renderServersBlock } from "./projects/projectDoc.ts";
 import { dialogText, fingerprintOf, looksLikeMenu, parseActivity, parsePrompt, planChoice } from "./screens/prompt.ts";
 import { listCodexRollouts, matchCodexRollouts, parseCodexRecords, type CodexRollout } from "./transcript/codex.ts";
 import { findPiSession, parsePiRecords, piSessionId } from "./transcript/pi.ts";
@@ -455,12 +455,49 @@ export class ProjdeckService {
   }
 
   readProjectDoc(id: string): { exists: boolean; content: string } {
-    const file = join(this.store.getProject(id).path, PROJECT_FILE);
+    const project = this.store.getProject(id);
+    const file = join(project.path, PROJECT_FILE);
     try {
-      return { exists: true, content: readFileSync(file, "utf8") };
+      const content = readFileSync(file, "utf8");
+      // 旧项目没有描述（或只是随手存了个项目名），agent 在 PROJECT.md 里补好简介之后，把它也记成项目的描述（项目卡片、手机上都要用）
+      const current = project.description?.trim() ?? "";
+      const trivial = !current || current === project.name || current === project.id || current.length <= 8;
+      if (trivial) {
+        const filled = filledDescription(content);
+        if (filled && filled !== current) {
+          project.description = filled.slice(0, 2000);
+          this.store.saveProjects();
+        }
+      }
+      return { exists: true, content };
     } catch {
       return { exists: false, content: "" };
     }
+  }
+
+  /**
+   * 旧项目补档案：先在项目文件夹里生成 PROJECT.md 骨架和给 agent 的约定，再新开一个 Claude 对话，
+   * 让它读项目、把简介、服务器、已完成和待办补进去。返回新对话的 id。
+   */
+  async backfillProjectDocs(id: string): Promise<{ paneId: string }> {
+    const project = this.store.getProject(id);
+    ensureProjectDocs(project.path, { name: project.note || project.name, description: project.description ?? DESCRIPTION_PLACEHOLDER });
+    const { paneId } = await this.startSession(id, "claude");
+    // 新开的 agent 要先启动好，不然发给它的消息会被吞掉
+    for (let i = 0; i < 40; i++) {
+      const { session } = await this.lookup(paneId);
+      if (session.status === "idle" || session.status === "done") break;
+      await new Promise((r) => setTimeout(r, 2000));
+    }
+    await new Promise((r) => setTimeout(r, 1500));
+    await this.rename(paneId, "补全 PROJECT.md").catch(() => undefined);
+    await this.prompt(paneId, BACKFILL_PROMPT);
+    return { paneId };
+  }
+
+  /** 还没有描述的、没归档的项目。 */
+  projectsWithoutDescription(): Project[] {
+    return this.store.projects.filter((p) => !p.archived && !p.description);
   }
 
   createProject(name: string, git = true, description?: string): Project {

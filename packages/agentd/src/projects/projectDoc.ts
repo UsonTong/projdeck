@@ -162,3 +162,27 @@ export function renderRoomsBlock(rooms: RoomInfo[]): string {
   if (rooms.length === 0) return ROOMS_PLACEHOLDER;
   return rooms.map((r) => `- **${r.name === "general" ? "大厅" : `#${r.name}`}**：${r.purpose?.trim() || "（还没写用途）"}`).join("\n");
 }
+
+// ---- 旧项目：让 Claude 读项目、补全 PROJECT.md ----
+
+export const DESCRIPTION_PLACEHOLDER = "（待补充）";
+
+/** 托管的「项目简介」块里是不是已经有了真正的内容（不是占位符、至少 2 个字）。 */
+export function filledDescription(doc: string): string | null {
+  const d = getBlock(doc, "description")?.trim() ?? "";
+  return d.length >= 2 && d !== DESCRIPTION_PLACEHOLDER ? d : null;
+}
+
+/** 发给 Claude 的任务：读项目，只改 PROJECT.md。 */
+export const BACKFILL_PROMPT = [
+  "请为这个项目补全 PROJECT.md（就在当前目录，已经有骨架）。这是 projdeck 项目管理要求的项目档案，之后所有 agent 开工前都会先读它。",
+  "",
+  "先阅读项目：README、package.json / go.mod / pyproject 等配置、CLAUDE.md / AGENTS.md、docs 目录、目录结构、最近 50 条 git 提交（有的话）。然后填写：",
+  "",
+  "1. 「项目简介」：只写在 `<!-- projdeck:description -->` 和 `<!-- /projdeck:description -->` 这两行之间，3 到 6 句话：这个项目做什么、给谁用、用了什么技术、现在做到哪了。",
+  "2. 「服务器与连接」：只写在「### 其他服务器（手写，projdeck 不会改）」下面，并且只写你在项目里真能找到依据的：主机、端口、用户名、部署目录、怎么连接、怎么部署。密码、密钥、令牌一律不要写，只写它们存放在哪里。找不到就写「（项目里没找到，待补充）」。不要改 `<!-- projdeck:servers -->` 块里的内容。",
+  "3. 「任务记录」：从 git 提交和文档里总结已经完成的主要事项，放进「已完成」（每条：日期、做了什么、涉及哪里）；能看出来还没做的事放进「待办」，用 `- [ ] 事项` 的格式。没有依据的不要编造。",
+  "4. 「聊天室」那一节不要动。",
+  "",
+  "只修改 PROJECT.md，不要改项目里的任何其他文件。写完用一句话告诉我补了什么。",
+].join("\n");

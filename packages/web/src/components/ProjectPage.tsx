@@ -141,6 +141,20 @@ export function ProjectPage({ projectId, tab }: { projectId: string; tab: string
 }
 
 function Overview({ project, doc, onSettings }: { project: ProjectView; doc: ReturnType<typeof useProjectDoc>; onSettings: () => void }) {
+  // 旧项目：让 Claude 读项目、把简介、服务器、已完成和待办补进 PROJECT.md；新开的对话会出现在「对话」栏里
+  const [filling, setFilling] = useState(false);
+  const fill = async () => {
+    setFilling(true);
+    try {
+      const { paneId } = await api.backfillProjectDocs(project.id);
+      toast.success("已新开一个 Claude 对话在补 PROJECT.md，补完这里会自动出现简介");
+      openSession(paneId);
+    } catch (err) {
+      fail(err);
+    } finally {
+      setFilling(false);
+    }
+  };
   return (
     <>
       {!project.description ? (
@@ -148,11 +162,16 @@ function Overview({ project, doc, onSettings }: { project: ProjectView; doc: Ret
           <TriangleAlertIcon className="mt-0.5 size-4 shrink-0 text-amber-500" />
           <div className="flex-1">
             <div className="font-medium">这个项目还没有描述</div>
-            <div className="text-muted-foreground">写几句话说明做什么、给谁用、现在做到哪了。保存后会在项目文件夹里生成 PROJECT.md，agent 开工前会先读它。</div>
+            <div className="text-muted-foreground">可以让 Claude 读项目自动补全（简介、服务器怎么连、已完成和待办），也可以自己写几句。补完后项目文件夹里会有 PROJECT.md，agent 开工前会先读它。</div>
           </div>
-          <Button size="sm" onClick={onSettings}>
-            补描述
-          </Button>
+          <div className="flex shrink-0 flex-col gap-1.5">
+            <Button size="sm" disabled={filling} onClick={() => void fill()}>
+              {filling ? <Spinner /> : null}让 Claude 补全
+            </Button>
+            <Button size="sm" variant="outline" onClick={onSettings}>
+              自己写
+            </Button>
+          </div>
         </div>
       ) : (
         <p className="rounded-lg border bg-secondary/30 p-3 text-sm leading-relaxed whitespace-pre-wrap [overflow-wrap:anywhere]">{project.description}</p>

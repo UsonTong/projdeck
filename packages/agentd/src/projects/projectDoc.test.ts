@@ -82,3 +82,16 @@ test("同步机器和聊天室后，手写的「其他服务器」和任务记�
   assert.ok(synced.includes("我的服务器 A"), "手写区保留");
   assert.ok(synced.includes("### 其他服务器（手写，projdeck 不会改）"));
 });
+
+import { BACKFILL_PROMPT, filledDescription } from "./projectDoc.ts";
+
+test("补档案：占位符不算已有描述；Claude 写了简介就能取到", () => {
+  assert.equal(filledDescription(renderProjectDoc({ name: "P", description: "（待补充）" })), null);
+  assert.equal(filledDescription(renderProjectDoc({ name: "P", description: "x" })), null, "太短不算");
+  assert.equal(filledDescription(renderProjectDoc({ name: "P", description: "共享单车租赁小程序，给骑车网用" })), "共享单车租赁小程序，给骑车网用");
+  assert.equal(filledDescription("# 没有标记的文档"), null);
+});
+
+test("补档案的任务：要求读项目、只改 PROJECT.md、不写密码、不编造", () => {
+  for (const must of ["git", "PROJECT.md", "不要改项目里的任何其他文件", "密码、密钥、令牌一律不要写", "不要编造", "projdeck:description"]) assert.ok(BACKFILL_PROMPT.includes(must), must);
+});
