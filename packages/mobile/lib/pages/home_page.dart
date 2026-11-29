@@ -17,6 +17,7 @@ import '../api/ccswitch.dart';
 import 'ccswitch_page.dart';
 import 'deepseek_page.dart';
 import 'devices_page.dart';
+import 'herdr_page.dart';
 import 'files_page.dart';
 import '../project_doc.dart';
 import 'project_page.dart';
@@ -192,6 +193,11 @@ class _HomePageState extends State<HomePage> with SingleTickerProviderStateMixin
                           ),
                         ),
                       ),
+                    ),
+                    IconButton(
+                      tooltip: 'herdr 终端：和电脑上的 herdr 界面一样',
+                      icon: const Icon(Icons.terminal_rounded, size: 21),
+                      onPressed: () => HerdrPage.open(context),
                     ),
                     IconButton(
                       tooltip: '设备：连进来的手机',

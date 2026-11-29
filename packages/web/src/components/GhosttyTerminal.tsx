@@ -89,6 +89,8 @@ type Status = "connecting" | "open" | "closed" | "error";
 
 interface Props {
   paneId: string;
+  /** 连完整的 herdr 界面（spaces、agents、标签页，和电脑上的 herdr 一样），而不是 paneId 这一个会话。 */
+  herdr?: boolean;
   /** 本机 Ghostty 的配色与字体。只在创建时读取。 */
   theme: TerminalTheme;
   /** 终端四周留白（px），对应 Ghostty 的 window-padding。 */
@@ -333,14 +335,12 @@ export const GhosttyTerminal = forwardRef<TerminalHandle, Props>(function Ghostt
     // 谁最近在操作谁优先（尺寸策略为「自动」时）：网页被操作就用网页的尺寸；电脑上切到 Ghostty 时由 agentd 让回给电脑。
     // 只报告「被操作了」，不报告失去焦点：在另一台电脑上点任务栏、切到别的程序，不代表回到了电脑上的 Ghostty
     const isActive = () => document.visibilityState === "visible" && document.hasFocus();
-    const params = new URLSearchParams({
-      pane: props.paneId,
-      cols: String(term.cols),
-      rows: String(term.rows),
-      sizing: props.sizing,
-      active: isActive() ? "1" : "0",
-    });
-    const ws = new WebSocket(`${proto}://${location.host}/ws/term?${params}`);
+    const params = new URLSearchParams(
+      props.herdr
+        ? { cols: String(term.cols), rows: String(term.rows) }
+        : { pane: props.paneId, cols: String(term.cols), rows: String(term.rows), sizing: props.sizing, active: isActive() ? "1" : "0" },
+    );
+    const ws = new WebSocket(`${proto}://${location.host}${props.herdr ? "/ws/herdr" : "/ws/term"}?${params}`);
     ws.binaryType = "arraybuffer";
     wsRef.current = ws;
     let intentional = false;
@@ -451,7 +451,7 @@ export const GhosttyTerminal = forwardRef<TerminalHandle, Props>(function Ghostt
       document.removeEventListener("visibilitychange", reportActive);
       ws.close();
     };
-  }, [props.paneId, props.sizing, reconnectTick]);
+  }, [props.paneId, props.herdr, props.sizing, reconnectTick]);
 
   // 意外断线 1.5 秒后自动重连
   useEffect(() => {

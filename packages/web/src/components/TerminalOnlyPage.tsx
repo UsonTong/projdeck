@@ -18,7 +18,7 @@ const FONT_KEY = "projdeck:termFontSize";
  * 按键条上可以上传图片 / 视频 / 文件（上传后把电脑上的路径粘贴进终端），
  * 也可以打开输入框：中文输入法、长文本、语音输入都比直接在终端里打字顺手。
  */
-export function TerminalOnlyPage({ paneId }: { paneId: string }) {
+export function TerminalOnlyPage({ paneId, herdr = false }: { paneId: string; herdr?: boolean }) {
   const theme = useTerminalTheme();
   const wide = useWide();
   const { overview } = useLive();
@@ -28,7 +28,7 @@ export function TerminalOnlyPage({ paneId }: { paneId: string }) {
   const [ctrl, setCtrl] = useState(false);
   const [composerOpen, setComposerOpen] = useState(false);
   const session = useMemo(() => {
-    if (!overview) return null;
+    if (!overview || herdr) return null;
     for (const p of overview.projects) {
       const s = p.sessions.find((x) => x.paneId === paneId);
       if (s) return s;
@@ -71,12 +71,13 @@ export function TerminalOnlyPage({ paneId }: { paneId: string }) {
           key={paneId}
           ref={term}
           paneId={paneId}
+          herdr={herdr}
           theme={theme}
           padding={{ x: 4, y: 4 }}
           fontSize={size}
           sizing="fit"
-          onFile={upload}
-          onPickFile={() => fileInput.current?.click()}
+          onFile={herdr ? undefined : upload}
+          onPickFile={herdr ? undefined : () => fileInput.current?.click()}
           onCtrlChange={setCtrl}
           onFontSize={(d) => setFontSize(d === 0 ? 0 : Math.min(28, Math.max(8, size + d)))}
         />
@@ -86,8 +87,8 @@ export function TerminalOnlyPage({ paneId }: { paneId: string }) {
         showKeys={!wide}
         ctrl={ctrl}
         composerOpen={composerOpen}
-        onToggleComposer={() => setComposerOpen(!composerOpen)}
-        onPickFile={() => fileInput.current?.click()}
+        onToggleComposer={herdr ? undefined : () => setComposerOpen(!composerOpen)}
+        onPickFile={herdr ? undefined : () => fileInput.current?.click()}
       />
       {composerOpen && session && !session.capabilities?.readOnly && (
         <Composer paneId={paneId} kind={session.kind} onSent={() => setComposerOpen(false)} />

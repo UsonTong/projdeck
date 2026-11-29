@@ -19,6 +19,7 @@ import { CcSwitchPage } from "./components/CcSwitchPage.tsx";
 import { DevicesPage } from "./components/DevicesPage.tsx";
 import { DeepSeekPage } from "./components/DeepSeekPage.tsx";
 import { ChatRoomPage } from "./components/ChatRoomPage.tsx";
+import { HerdrPage } from "./components/HerdrPage.tsx";
 import { TerminalOnlyPage } from "./components/TerminalOnlyPage.tsx";
 import { HarnessPage } from "./components/HarnessPage.tsx";
 import { FilesPage } from "./components/FilesPage.tsx";
@@ -222,6 +223,10 @@ function Shell() {
       <ChatRoomPage />
     ) : route.kind === "terminal" ? (
       <TerminalOnlyPage paneId={route.paneId} />
+    ) : route.kind === "herdr" ? (
+      <HerdrPage />
+    ) : route.kind === "herdrTerminal" ? (
+      <TerminalOnlyPage paneId="herdr" herdr />
     ) : null;
   const page = content && (
     <div key={pageKey} className={`flex min-h-0 min-w-0 flex-1 flex-col ${enter}`}>
@@ -237,7 +242,7 @@ function Shell() {
   const harnessOnline = !!overview?.harness?.configured && !!overview.harness.online;
   useEffect(() => {
     if (harnessView) return setHarnessMounted(true);
-    if (!wide || !harnessOnline || harnessMounted || route.kind === "terminal" || route.kind === "idle") return;
+    if (!wide || !harnessOnline || harnessMounted || route.kind === "terminal" || route.kind === "herdrTerminal" || route.kind === "idle") return;
     const t = setTimeout(() => setHarnessMounted(true), 3_000);
     return () => clearTimeout(t);
   }, [harnessView, wide, harnessOnline, harnessMounted, route.kind]);
@@ -254,7 +259,7 @@ function Shell() {
   });
 
   // 手机原生端用 WebView 打开纯终端页时，不渲染 projdeck 的侧栏。
-  if (route.kind === "terminal" || route.kind === "idle") return <div className="flex h-full min-h-0 flex-col">{content}</div>;
+  if (route.kind === "terminal" || route.kind === "herdrTerminal" || route.kind === "idle") return <div className="flex h-full min-h-0 flex-col">{content}</div>;
 
   if (wide) {
     return (

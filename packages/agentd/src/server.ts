@@ -41,6 +41,7 @@ import { DesktopFocus } from "./desktopFocus.ts";
 import type { PushService } from "./push.ts";
 import { loadGhosttyTheme, watchGhosttyTheme } from "./ghosttyTheme.ts";
 import { LiveHub } from "./live.ts";
+import { HerdrClientBridge } from "./herdrClient.ts";
 import { TerminalBridge } from "./terminal.ts";
 import { httpError, type ProjdeckService } from "./service.ts";
 import { MAX_UPLOAD_BYTES, saveUpload, SHARED_UPLOAD_ROOT } from "./uploads.ts";
@@ -151,6 +152,8 @@ export async function buildServer(config: Config, service: ProjdeckService, herd
   app.addHook("onClose", async () => desktopFocus.stop());
   const terminals = new TerminalBridge(config, service, desktopFocus);
   app.addHook("onClose", async () => terminals.closeAll());
+  const herdrClients = new HerdrClientBridge(config);
+  app.addHook("onClose", async () => herdrClients.closeAll());
 
   await app.register(cookie);
   // 响应压缩：目录列表、文本预览、编辑内容等 JSON/文本经 SSH 隧道传输时省 70-85% 字节。
@@ -175,7 +178,7 @@ export async function buildServer(config: Config, service: ProjdeckService, herd
   app.addHook("onRequest", async (req, reply) => {
     const url = req.url.split("?")[0]!;
     const harnessWeb = url === "/harness" || url.startsWith("/harness/");
-    const isWs = url === "/ws" || url === "/ws/term" || url === "/ws/adb" || (harnessWeb && req.headers.upgrade?.toLowerCase() === "websocket");
+    const isWs = url === "/ws" || url === "/ws/term" || url === "/ws/herdr" || url === "/ws/adb" || (harnessWeb && req.headers.upgrade?.toLowerCase() === "websocket");
     if (!url.startsWith("/api/") && !isWs && !harnessWeb) return;
     if (url === "/api/auth/login" || url === "/api/auth/status") return;
     // 被控端只允许连转发通道；它的密钥对别的接口一概无效
@@ -894,6 +897,11 @@ export async function buildServer(config: Config, service: ProjdeckService, herd
       void terminals.open(socket, pane, Number(cols), Number(rows), mode, active !== "0");
     },
   );
+
+  // 完整的 herdr 终端（和电脑上的 herdr 界面一样：spaces、agents、标签页、会话）
+  app.get<{ Querystring: { cols?: string; rows?: string } }>("/ws/herdr", { websocket: true }, (socket, req) => {
+    herdrClients.open(socket, Number(req.query.cols), Number(req.query.rows));
+  });
 
   // ---- 前端静态文件（本机 / 局域网直接访问时使用；服务器部署时由 Caddy 反代整个站点） ----
 

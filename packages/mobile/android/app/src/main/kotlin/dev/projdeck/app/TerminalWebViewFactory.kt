@@ -100,7 +100,8 @@ class TerminalWebViewFactory(private val activity: Activity) : PlatformViewFacto
             }
         }
 
-        private fun route(paneId: String) = "#/t/${Uri.encode(paneId)}"
+        // "herdr" 是约定的 paneId（见 lib/pages/herdr_page.dart）：加载完整的 herdr 终端页，而不是某个会话的终端页
+        private fun route(paneId: String) = if (paneId == "herdr") "#/th" else "#/t/${Uri.encode(paneId)}"
 
         private fun attach(browser: WebView, loaded: Boolean) {
             web = browser

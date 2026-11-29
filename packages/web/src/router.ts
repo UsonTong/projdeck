@@ -10,6 +10,8 @@ import { useEffect, useState } from "react";
  *   #/devices              设备（连进 projdeck 的手机）
  *   #/chat                 AI 聊天室（agentchattr）
  *   #/t/<paneId>           纯终端页（安卓原生端的 WebView 加载）
+ *   #/herdr                完整的 herdr 终端（和电脑上的 herdr 界面一样）
+ *   #/th                   纯 herdr 终端页（安卓原生端的 WebView 加载）
  *   #/idle                 空白页：安卓端缓存终端 WebView 时停在这里，断开终端连接
  */
 export type Route =
@@ -23,6 +25,8 @@ export type Route =
   | { kind: "deepseek" }
   | { kind: "chat" }
   | { kind: "terminal"; paneId: string }
+  | { kind: "herdr" }
+  | { kind: "herdrTerminal" }
   | { kind: "idle" };
 
 function parse(): Route {
@@ -40,6 +44,8 @@ function parse(): Route {
   if (location.hash === "#/ds") return { kind: "deepseek" };
   if (location.hash === "#/devices") return { kind: "devices" };
   if (location.hash === "#/chat") return { kind: "chat" };
+  if (location.hash === "#/herdr") return { kind: "herdr" };
+  if (location.hash === "#/th") return { kind: "herdrTerminal" };
   if (location.hash === "#/idle") return { kind: "idle" };
   return { kind: "overview" };
 }
@@ -76,6 +82,10 @@ export function openFiles(projectId: string, path = ""): void {
 
 export function openChatRoom(): void {
   location.hash = "#/chat";
+}
+
+export function openHerdr(): void {
+  location.hash = "#/herdr";
 }
 
 export function openDevices(): void {

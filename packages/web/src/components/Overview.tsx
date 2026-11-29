@@ -4,6 +4,7 @@ import {
   ArchiveRestoreIcon,
   ArrowRightLeftIcon,
   SmartphoneIcon,
+  TerminalSquareIcon,
   FolderInputIcon,
   FolderOpenIcon,
   GripVerticalIcon,
@@ -60,7 +61,7 @@ import { api } from "../api.ts";
 import { useLive } from "../live.ts";
 import { CATEGORY_LABEL, categoryOf, type Category } from "../lib/sessionCategory.ts";
 import { useFlip } from "../lib/flip.ts";
-import { openCcSwitch, openChatRoom, openDeepSeek, openDevices, openFiles, openHarness, openProject, openSession } from "../router.ts";
+import { openCcSwitch, openChatRoom, openDeepSeek, openDevices, openFiles, openHarness, openHerdr, openProject, openSession } from "../router.ts";
 import { AddProjectDialog } from "./AddProject.tsx";
 import { InlineInput } from "./InlineInput.tsx";
 import { AgentIcon } from "./AgentIcon.tsx";
@@ -151,6 +152,9 @@ export function OverviewPage({ activePane, activeFiles, enter }: { activePane: s
           </IconAction>
           <IconAction label="AI 聊天室：让 Claude、Codex 等一起讨论" onClick={openChatRoom}>
             <MessagesSquareIcon />
+          </IconAction>
+          <IconAction label="herdr 终端：和电脑上的 herdr 界面一样" onClick={openHerdr}>
+            <TerminalSquareIcon />
           </IconAction>
           <IconAction label="设备：连进来的手机" onClick={() => openDevices()}>
             <SmartphoneIcon />
